@@ -14,6 +14,7 @@ import {
     FixedSizeList,
     type ListChildComponentProps,
 } from "react-window";
+import { CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
 import type { GalleryColumnCount } from "@/lib/app-settings";
 import type { GridSection } from "@/lib/date-sections";
 import { noteGalleryScrollActivity } from "@/lib/gallery-scroll-activity";
@@ -40,6 +41,13 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useSelectionStore } from "@/stores/selection-store";
 import type { EnteFile } from "ente-media/file";
+import { Button } from "@/components/ui/button";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
     Empty,
     EmptyDescription,
@@ -229,6 +237,9 @@ interface SizedMasonryGridProps {
     /** Generation that changes when id order or pixel size changes; layout is reused otherwise. */
     viewOrderKey: string;
     sections?: readonly GridSection[];
+    /** Section labels whose tiles are hidden. */
+    collapsedLabels: ReadonlySet<string>;
+    onToggleSection: (label: string) => void;
     squareTiles: boolean;
 }
 
@@ -245,16 +256,25 @@ function SizedMasonryGrid({
     layoutRef,
     viewOrderKey,
     sections,
+    collapsedLabels,
+    onToggleSection,
     squareTiles,
 }: SizedMasonryGridProps): JSX.Element {
     const [scrollTop, setScrollTop] = useState<number>(0);
+    /** Header y to scroll to once the layout it belongs to has rendered. */
+    const [jumpTargetY, setJumpTargetY] = useState<number>();
     const scrollerRef = useRef<HTMLDivElement>(null);
 
     const placedLayout: MasonryLayout = useMemo(
-        () => computeMasonryLayout(files, width, columns, { sections, squareTiles }),
+        () =>
+            computeMasonryLayout(files, width, columns, {
+                sections,
+                collapsedLabels,
+                squareTiles,
+            }),
         // Placement depends on id order + geometry, not file object identity.
         // eslint-disable-next-line react-hooks/exhaustive-deps -- viewOrderKey
-        [columns, squareTiles, viewOrderKey, width],
+        [collapsedLabels, columns, squareTiles, viewOrderKey, width],
     );
     useEffect(() => {
         layoutRef.current = placedLayout;
@@ -289,6 +309,18 @@ function SizedMasonryGrid({
         const next = Math.min(node.scrollTop, maxScroll);
         setScrollTop((prev) => (prev === next ? prev : next));
     }, [height, placedLayout.totalHeight, viewOrderKey]);
+
+    // Runs after the layout commits, so a section expanded by the jump is tall enough.
+    useEffect(() => {
+        const node = scrollerRef.current;
+        if (jumpTargetY === undefined || !node) {
+            return;
+        }
+        noteGalleryScrollActivity();
+        node.scrollTop = jumpTargetY;
+        setScrollTop(node.scrollTop);
+        setJumpTargetY(undefined);
+    }, [jumpTargetY, placedLayout]);
 
     // "Set Relative" re-ranks the whole gallery: start at the closest images.
     const relativeAnchorEpoch = useUIStore((s) => s.relativeAnchorEpoch);
@@ -333,57 +365,141 @@ function SizedMasonryGrid({
         setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop));
     };
 
+    const jumpToHeader = (label: string, y: number, collapsed: boolean): void => {
+        // Jumping to a hidden day is a request to see it.
+        if (collapsed) {
+            onToggleSection(label);
+        }
+        setJumpTargetY(y);
+    };
+
     return (
-        <div
-            ref={scrollerRef}
-            className="overflow-y-auto"
-            style={{ width, height, overflowAnchor: "none", touchAction: "pan-y" }}
-            onScroll={handleScroll}
-        >
+        <div className="relative" style={{ width, height }}>
+            {placedLayout.headers.length > 1 && (
+                <SectionJumpMenu
+                    headers={placedLayout.headers}
+                    scrollTop={scrollTop}
+                    onJump={jumpToHeader}
+                />
+            )}
             <div
-                className="relative w-full"
-                style={{
-                    height: placedLayout.totalHeight + footerInsetPx,
-                }}
+                ref={scrollerRef}
+                className="overflow-y-auto"
+                style={{ width, height, overflowAnchor: "none", touchAction: "pan-y" }}
+                onScroll={handleScroll}
             >
-                {visibleItems.map((item) => {
-                    const file = files[item.index] ?? item.file;
-                    return (
+                <div
+                    className="relative w-full"
+                    style={{
+                        height: placedLayout.totalHeight + footerInsetPx,
+                    }}
+                >
+                    {visibleItems.map((item) => {
+                        const file = files[item.index] ?? item.file;
+                        return (
+                            <div
+                                key={item.fileId}
+                                className="absolute"
+                                style={{
+                                    left: item.x,
+                                    top: item.y,
+                                    width: item.width,
+                                    height: item.height,
+                                }}
+                            >
+                                <ThumbnailCell
+                                    file={file}
+                                    width={item.width}
+                                    height={item.height}
+                                    objectFit={squareTiles ? "cover" : "contain"}
+                                    {...cellChromeProps(file, chrome)}
+                                />
+                            </div>
+                        );
+                    })}
+                    {visibleHeaders.map((header) => (
                         <div
-                            key={item.fileId}
-                            className="absolute"
+                            key={header.y}
+                            className="pointer-events-none absolute inset-x-0 flex items-center"
                             style={{
-                                left: item.x,
-                                top: item.y,
-                                width: item.width,
-                                height: item.height,
+                                top: header.y,
+                                height: header.height,
+                                paddingInline: placedLayout.paddingInline,
                             }}
                         >
-                            <ThumbnailCell
-                                file={file}
-                                width={item.width}
-                                height={item.height}
-                                objectFit={squareTiles ? "cover" : "contain"}
-                                {...cellChromeProps(file, chrome)}
-                            />
+                            <button
+                                type="button"
+                                className="pointer-events-auto flex items-center gap-1 text-sm font-medium text-foreground"
+                                aria-expanded={!header.collapsed}
+                                onClick={() => onToggleSection(header.label)}
+                            >
+                                {header.collapsed ?
+                                    <ChevronRight className="size-4" /> :
+                                    <ChevronDown className="size-4" />}
+                                {header.label}
+                                <span className="font-normal text-muted-foreground">
+                                    {header.count.toLocaleString()}
+                                </span>
+                            </button>
                         </div>
-                    );
-                })}
-                {visibleHeaders.map((header) => (
-                    <div
-                        key={header.y}
-                        className="pointer-events-none absolute inset-x-0 flex items-center text-sm font-medium text-foreground"
-                        style={{
-                            top: header.y,
-                            height: header.height,
-                            paddingInline: placedLayout.paddingInline,
-                        }}
-                    >
-                        {header.label}
-                    </div>
-                ))}
+                    ))}
+                </div>
             </div>
         </div>
+    );
+}
+
+interface SectionJumpMenuProps {
+    headers: MasonryLayout["headers"];
+    scrollTop: number;
+    onJump: (label: string, y: number, collapsed: boolean) => void;
+}
+
+/** Floating calendar button listing every date header; picking one scrolls to it. */
+function SectionJumpMenu({
+    headers,
+    scrollTop,
+    onJump,
+}: SectionJumpMenuProps): JSX.Element {
+    // Headers are y-ordered; the current one is the last that starts at or above the top.
+    let currentIndex = 0;
+    while (
+        currentIndex + 1 < headers.length &&
+        headers[currentIndex + 1]!.y <= scrollTop
+    ) {
+        currentIndex += 1;
+    }
+
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger
+                render={
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label="Jump to date"
+                        className="absolute top-1 right-2 z-10 bg-background/80 backdrop-blur"
+                    />
+                }
+            >
+                <CalendarDays />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+                {headers.map((header, index) => (
+                    <DropdownMenuItem
+                        key={header.y}
+                        className={index === currentIndex ? "font-semibold" : undefined}
+                        onClick={() => onJump(header.label, header.y, header.collapsed)}
+                    >
+                        {header.label}
+                        <span className="ml-auto text-muted-foreground">
+                            {header.count.toLocaleString()}
+                        </span>
+                    </DropdownMenuItem>
+                ))}
+            </DropdownMenuContent>
+        </DropdownMenu>
     );
 }
 
@@ -408,6 +524,18 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
     const scrollControllerRef = useRef<MarqueeScrollController | null>(null);
     const masonryLayoutRef = useRef<MasonryLayout | null>(null);
     const [gridWidth, setGridWidth] = useState<number>(0);
+    const [collapsedLabels, setCollapsedLabels] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    );
+    const toggleSection = useCallback((label: string): void => {
+        setCollapsedLabels((previous) => {
+            const next = new Set(previous);
+            if (!next.delete(label)) {
+                next.add(label);
+            }
+            return next;
+        });
+    }, []);
 
     const chrome: CellChrome = useMemo(
         () => ({ onOpenFile, selection, showFileSize, previewRotationById }),
@@ -421,8 +549,9 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
         const sectionsKey = (sections ?? [])
             .map((section) => `${section.start}:${section.label}`)
             .join("|");
-        return `${masonryViewOrderKey(files)}|${sectionsKey}`;
-    }, [files, sections, useMasonry]);
+        const collapsedKey = [...collapsedLabels].join("|");
+        return `${masonryViewOrderKey(files)}|${sectionsKey}|${collapsedKey}`;
+    }, [collapsedLabels, files, sections, useMasonry]);
 
     // Block taps while order/geometry settles (ghost opens on remount / sort).
     // Stale readyToken keeps pointer-events off until two rAFs land — no sync setState.
@@ -540,6 +669,8 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
                             layoutRef={masonryLayoutRef}
                             viewOrderKey={viewOrderKey}
                             sections={sections}
+                            collapsedLabels={collapsedLabels}
+                            onToggleSection={toggleSection}
                             squareTiles={!fitTiles}
                         />
                     ) : (

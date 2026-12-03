@@ -136,6 +136,27 @@ describe("computeMasonryLayout sections and square tiles", () => {
         expect(bottomRight.y).toBe(bottomLeft.y);
     });
 
+    it("keeps a collapsed section's header but places none of its tiles", () => {
+        const layout = computeMasonryLayout(files, 320, 2, {
+            sections,
+            collapsedLabels: new Set(["Day one"]),
+        });
+        const [dayOne, dayTwo] = layout.headers;
+
+        expect(dayOne).toMatchObject({ collapsed: true, count: 3, y: 0 });
+        expect(dayTwo).toMatchObject({ collapsed: false, y: dayOne.height });
+        expect(layout.items.map((item) => item.index)).toEqual([3, 4]);
+    });
+
+    it("ends at the last header when the last section is collapsed", () => {
+        const layout = computeMasonryLayout(files, 320, 2, {
+            sections,
+            collapsedLabels: new Set(["Day two"]),
+        });
+        const dayTwo = layout.headers[1]!;
+        expect(layout.totalHeight).toBe(dayTwo.y + dayTwo.height);
+    });
+
     it("returns no headers without sections", () => {
         const layout = computeMasonryLayout(files, 320, 2);
         expect(layout.headers).toEqual([]);

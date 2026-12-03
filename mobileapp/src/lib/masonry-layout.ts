@@ -18,12 +18,17 @@ interface MasonryItemLayout {
 
 interface MasonrySectionHeader {
     label: string;
+    /** Number of files in the section, placed or not. */
+    count: number;
+    collapsed: boolean;
     y: number;
     height: number;
 }
 
 interface MasonryLayoutOptions {
     sections?: readonly GridSection[];
+    /** Labels of sections that show only their header, with no tiles placed. */
+    collapsedLabels?: ReadonlySet<string>;
     /** Tiles are square, so shortest-column placement fills each row left to right. */
     squareTiles?: boolean;
 }
@@ -63,13 +68,18 @@ const paddingInlineForWidth = (containerWidth: number): number =>
 
 /**
  * Place files in a column masonry layout with fixed column count. With
- * `sections`, each section gets a header row that levels all columns first.
+ * `sections`, each section gets a header row that levels all columns first;
+ * sections named in `collapsedLabels` keep their header but place no tiles.
  */
 export const computeMasonryLayout = (
     files: EnteFile[],
     containerWidth: number,
     columns: GalleryColumnCount,
-    { sections = [], squareTiles = false }: MasonryLayoutOptions = {},
+    {
+        sections = [],
+        collapsedLabels = new Set(),
+        squareTiles = false,
+    }: MasonryLayoutOptions = {},
 ): MasonryLayout => {
     const paddingInline = paddingInlineForWidth(containerWidth);
     const gap = thumbnailGap;
@@ -82,22 +92,31 @@ export const computeMasonryLayout = (
         () => [],
     );
     const headers: MasonrySectionHeader[] = [];
-    const sectionLabelByStart = new Map(
-        sections.map((section) => [section.start, section.label] as const),
+    const sectionByStart = new Map(
+        sections.map((section) => [section.start, section] as const),
     );
+    let skipping = false;
+    let lastPlacedWasTile = false;
 
     for (let index = 0; index < files.length; index += 1) {
         const file = files[index]!;
-        const sectionLabel = sectionLabelByStart.get(index);
-        if (sectionLabel !== undefined) {
+        const section = sectionByStart.get(index);
+        if (section !== undefined) {
             // Start the section below the tallest column so no earlier tile is overlapped.
             const top = Math.max(...columnHeights);
+            skipping = collapsedLabels.has(section.label);
             headers.push({
-                label: sectionLabel,
+                label: section.label,
+                count: section.count,
+                collapsed: skipping,
                 y: top,
                 height: MASONRY_SECTION_HEADER_HEIGHT,
             });
             columnHeights.fill(top + MASONRY_SECTION_HEADER_HEIGHT);
+            lastPlacedWasTile = false;
+        }
+        if (skipping) {
+            continue;
         }
         const height = squareTiles ?
             columnWidth :
@@ -121,6 +140,7 @@ export const computeMasonryLayout = (
         items.push(item);
         itemsByColumn[column]!.push(item);
         columnHeights[column] += height + gap;
+        lastPlacedWasTile = true;
     }
 
     let tallest = 0;
@@ -129,7 +149,8 @@ export const computeMasonryLayout = (
             tallest = columnHeight;
         }
     }
-    const totalHeight = items.length > 0 ? tallest - gap : 0;
+    // Tiles leave a trailing gap; a trailing header (or nothing) does not.
+    const totalHeight = lastPlacedWasTile ? tallest - gap : tallest;
 
     return {
         items,
