@@ -469,10 +469,11 @@ const rewriteTags = (
     onProgress?: (completed: number, total: number) => void,
 ): Promise<BatchTagResult> => {
     const { sourceNames, mutator, applyToTagStore, rewriteTree } = rewrite;
-    const { fileIdsByTag } = useTagStore.getState();
+    // Explicit index: a file that only implies a source tag has nothing to rewrite.
+    const { explicitFileIdsByTag } = useTagStore.getState();
     const affectedIds = new Set<number>();
     for (const source of sourceNames) {
-        for (const id of fileIdsByTag.get(source) ?? []) {
+        for (const id of explicitFileIdsByTag.get(source) ?? []) {
             affectedIds.add(id);
         }
     }

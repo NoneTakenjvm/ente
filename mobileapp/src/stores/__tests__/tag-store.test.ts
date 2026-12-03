@@ -293,3 +293,33 @@ describe("applyTagMerge", () => {
         expect(fileIds("t")).toEqual([1]);
     });
 });
+
+describe("tag rules", () => {
+    it("adds implied files to the effective index but not the explicit one", () => {
+        seed({ fileIdsByTag: { kitten: [1], animal: [2] } });
+        useTagStore.getState().setImpliedTags("kitten", ["cat"]);
+        useTagStore.getState().setImpliedTags("cat", ["animal"]);
+        useTagStore.getState().applyFileTags(3, ["kitten"], []);
+
+        const state = useTagStore.getState();
+        expect(fileIds("cat")).toEqual([1, 3]);
+        expect(fileIds("animal")).toEqual([1, 2, 3]);
+        expect(state.tags).toContain("cat");
+        expect([...state.explicitFileIdsByTag.get("animal")!]).toEqual([2]);
+        expect(state.explicitFileIdsByTag.has("cat")).toBe(false);
+        expect(enqueueOrganizerConfigPatch).toHaveBeenLastCalledWith({
+            tagTypes: expect.objectContaining({
+                impliedTagsByName: { kitten: ["cat"], cat: ["animal"] },
+            }),
+        });
+    });
+
+    it("drops a deleted tag's rules and its implied files", () => {
+        seed({ fileIdsByTag: { kitten: [1], animal: [2] } });
+        useTagStore.getState().setImpliedTags("kitten", ["animal"]);
+        useTagStore.getState().applyTagDelete("kitten");
+
+        expect(useTagStore.getState().typeConfig.impliedTagsByName.size).toBe(0);
+        expect(fileIds("animal")).toEqual([2]);
+    });
+});

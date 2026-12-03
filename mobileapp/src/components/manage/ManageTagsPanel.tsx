@@ -63,7 +63,9 @@ import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useTagStore } from "@/stores/tag-store";
-import { Tags, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Tags, Plus } from "lucide-react";
+import { RemovableTagBadge, TagPickerSelect } from "./TagPickerControls";
+import { TagRulesCard } from "./TagRulesCard";
 import { errorMessage, plural } from "@/lib/format";
 
 export function ManageTagsPanel(): JSX.Element {
@@ -117,6 +119,9 @@ export function ManageTagsPanel(): JSX.Element {
     );
     const [renameDraft, setRenameDraft] = useState<string>("");
     const [suggestionsOpen, setSuggestionsOpen] = useState<boolean>(false);
+    const [collapsedTypes, setCollapsedTypes] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    );
     const [kitSuggestions, setKitSuggestions] = useState<TagKitSuggestion[]>(
         [],
     );
@@ -488,10 +493,29 @@ export function ManageTagsPanel(): JSX.Element {
                                 key={group.type}
                                 className="flex flex-col gap-2"
                             >
-                                <h3 className="text-sm font-medium text-muted-foreground capitalize">
+                                <button
+                                    type="button"
+                                    className="flex items-center gap-1 self-start text-sm font-medium text-muted-foreground capitalize"
+                                    aria-expanded={!collapsedTypes.has(group.type)}
+                                    onClick={() => {
+                                        setCollapsedTypes((current) => {
+                                            const next = new Set(current);
+                                            if (!next.delete(group.type)) {
+                                                next.add(group.type);
+                                            }
+                                            return next;
+                                        });
+                                    }}
+                                >
+                                    {collapsedTypes.has(group.type) ?
+                                        <ChevronRight className="size-4" /> :
+                                        <ChevronDown className="size-4" />}
                                     {group.type}
-                                </h3>
-                                {group.tags.map((tag) => (
+                                    <span className="font-normal">
+                                        {group.tags.length}
+                                    </span>
+                                </button>
+                                {!collapsedTypes.has(group.type) && group.tags.map((tag) => (
                                     <ManageTagRow
                                         key={tag}
                                         tag={tag}
@@ -521,6 +545,8 @@ export function ManageTagsPanel(): JSX.Element {
                     )}
                 </CardContent>
             </Card>
+
+            <TagRulesCard userTags={userTags} />
 
             <Card>
                 <CardHeader>
@@ -917,66 +943,6 @@ export function ManageTagsPanel(): JSX.Element {
                 onConfirm={handleConfirmDelete}
             />
         </div>
-    );
-}
-
-function RemovableTagBadge({
-    tag,
-    removeLabel,
-    onRemove,
-}: {
-    tag: string;
-    removeLabel: string;
-    onRemove: () => void;
-}): JSX.Element {
-    return (
-        <Badge variant="secondary" className="gap-1">
-            {tag}
-            <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground"
-                aria-label={removeLabel}
-                onClick={onRemove}
-            >
-                ×
-            </button>
-        </Badge>
-    );
-}
-
-/** Dropdown that picks one of `choices`; resets after each pick. */
-function TagPickerSelect({
-    choices,
-    emptyLabel,
-    ariaLabel,
-    onPick,
-}: {
-    choices: string[];
-    emptyLabel: string;
-    ariaLabel: string;
-    onPick: (tag: string) => void;
-}): JSX.Element {
-    return (
-        <select
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-            value=""
-            disabled={choices.length === 0}
-            aria-label={ariaLabel}
-            onChange={(event) => {
-                if (event.target.value) {
-                    onPick(event.target.value);
-                }
-            }}
-        >
-            <option value="">
-                {choices.length === 0 ? emptyLabel : "Add a tag…"}
-            </option>
-            {choices.map((tag) => (
-                <option key={tag} value={tag}>
-                    {tag}
-                </option>
-            ))}
-        </select>
     );
 }
 

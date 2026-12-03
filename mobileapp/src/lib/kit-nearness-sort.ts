@@ -9,7 +9,7 @@
 import { KIT_EMBEDDING_DIMS, type ReadonlyEmbeddingMap } from "@/lib/kit-embedding";
 import { l2NormalizeEmbedding } from "@/lib/embedding-vector";
 import { embeddingCosineDistance } from "@/lib/similarity-clip";
-import { extractUserTags } from "@/lib/tags";
+import { extractEffectiveTags } from "@/lib/tag-rules";
 import { isEnteVideoFile } from "@/lib/media-kind";
 import { isFileArchivedLocally } from "@/lib/visibility-outbox";
 import type { EnteFile } from "ente-media/file";
@@ -27,7 +27,7 @@ export const fileMatchesKitTags = (
     if (!kitTags.length) {
         return false;
     }
-    const have = new Set(extractUserTags(file));
+    const have = new Set(extractEffectiveTags(file));
     return kitTags.every((tag) => have.has(tag));
 };
 

@@ -1,5 +1,6 @@
 import { normalizeTagName } from "@/lib/tag-writes";
 import { setKitModeOnFilter } from "@/lib/tag-filter-mutations";
+import { extractEffectiveTags } from "@/lib/tag-rules";
 import { extractUserTags } from "@/lib/tags";
 import {
     emptyTagFilter,
@@ -81,7 +82,7 @@ export const countFilesMatchingKit = (
         if (isFileArchivedLocally(file)) {
             continue;
         }
-        const have = new Set(extractUserTags(file));
+        const have = new Set(extractEffectiveTags(file));
         if (kitTags.every((tag) => have.has(tag))) {
             matched += 1;
         }
@@ -236,7 +237,7 @@ export const countFilesMatchingKitExact = (
         if (isFileArchivedLocally(file)) {
             continue;
         }
-        if (tagSetsEqual(extractUserTags(file), required)) {
+        if (tagSetsEqual(extractEffectiveTags(file), required)) {
             matched += 1;
         }
     }

@@ -36,6 +36,7 @@ import {
     type MediaKind,
 } from "@/lib/media-kind";
 import { APPLYING_MESSAGE } from "@/lib/selection";
+import { withImpliedTags } from "@/lib/tag-rules";
 import { extractUserTags } from "@/lib/tags";
 import { VIEW_SESSION_QUALIFY_MS } from "@/lib/view-sessions";
 import {
@@ -173,6 +174,7 @@ export const PhotoViewer = memo(function PhotoViewer({
     const isArchived = file ? isFileArchivedLocally(displayFile ?? file) : false;
     const canRevertEdit = file ? hasEditHistory(file.id) : false;
     const knownTags = useTagStore((s) => s.tags);
+    const tagRules = useTagStore((s) => s.typeConfig.impliedTagsByName);
     const hydrateVideoPlayback = useVideoPlaybackStore((s) => s.hydrate);
     const videoVolume = useVideoPlaybackStore((s) => s.volume);
     const videoMuted = useVideoPlaybackStore((s) => s.muted);
@@ -210,6 +212,9 @@ export const PhotoViewer = memo(function PhotoViewer({
     const tagDraft = useViewerTagDraft(displayFile, syncSessionFile);
     const displayTags =
         tagDraft.stagedTags ?? (displayFile ? extractUserTags(displayFile) : []);
+    const impliedTags = withImpliedTags(displayTags, tagRules).slice(
+        new Set(displayTags).size,
+    );
 
     const gestures = useViewerGestures({
         fileId: file?.id,
@@ -661,6 +666,7 @@ export const PhotoViewer = memo(function PhotoViewer({
                 showSetRelative={showSetRelative}
                 relativeStartFileId={relativeStartFileId}
                 tags={displayTags}
+                impliedTags={impliedTags}
                 tagSaveBusy={tagDraft.tagSaveBusy}
                 showTagPicker={tagDraft.showTagPicker}
                 errors={{

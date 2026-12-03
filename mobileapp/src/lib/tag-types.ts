@@ -16,6 +16,11 @@ export interface PersistedTagTypeConfig {
      * entries need be stored.
      */
     includeInEffectsPresenceByName?: Record<string, boolean>;
+    /**
+     * Tag rules: a file with the key tag also has these tags. See
+     * [Note: Virtual implied tags]. Sparse on disk: only tags with rules.
+     */
+    impliedTagsByName?: Record<string, string[]>;
 }
 
 export const emptyTagTypeConfig = (): PersistedTagTypeConfig => ({
@@ -40,6 +45,7 @@ export interface TagTypeConfig {
     tagTypeByName: Map<string, string>;
     includeInKitNearnessByName: Map<string, boolean>;
     includeInEffectsPresenceByName: Map<string, boolean>;
+    impliedTagsByName: Map<string, string[]>;
 }
 
 export const configFromPersisted = (
@@ -70,6 +76,7 @@ export const configFromPersisted = (
         tagTypeByName: new Map(Object.entries(base.tagTypeByName)),
         includeInKitNearnessByName,
         includeInEffectsPresenceByName,
+        impliedTagsByName: new Map(Object.entries(base.impliedTagsByName ?? {})),
     };
 };
 
@@ -78,6 +85,7 @@ export const configToPersisted = (
     tagTypeByName: Map<string, string>,
     includeInKitNearnessByName: Map<string, boolean> = new Map(),
     includeInEffectsPresenceByName: Map<string, boolean> = new Map(),
+    impliedTagsByName: Map<string, string[]> = new Map(),
 ): PersistedTagTypeConfig => {
     const includeEntries: Record<string, boolean> = {};
     for (const [name, value] of includeInKitNearnessByName) {
@@ -100,6 +108,9 @@ export const configToPersisted = (
     }
     if (Object.keys(effectsPresenceEntries).length > 0) {
         persisted.includeInEffectsPresenceByName = effectsPresenceEntries;
+    }
+    if (impliedTagsByName.size > 0) {
+        persisted.impliedTagsByName = Object.fromEntries(impliedTagsByName);
     }
     return persisted;
 };

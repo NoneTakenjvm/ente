@@ -26,7 +26,12 @@ import {
     type TagFilterGroup,
     type TagFilterSelection,
 } from "@/lib/tag-filter";
-import { normalizeTagName } from "@/lib/tag-writes";
+import {
+    applyTagRulesToIndex,
+    rewriteTagRules,
+    setActiveTagRules,
+} from "@/lib/tag-rules";
+import { normalizeTagName, normalizeTagNameList } from "@/lib/tag-writes";
 import { removeTagFromTree, renameTagInTree } from "@/lib/tag-filter-mutations";
 
 import type { EnteFile } from "ente-media/file";
@@ -35,8 +40,15 @@ import type { EnteFile } from "ente-media/file";
 export type TagFilterTarget = "gallery" | "album";
 
 interface TagState {
+    /**
+     * Effective tag list and index: explicit tags plus tags implied by tag
+     * rules. See [Note: Virtual implied tags].
+     */
     tags: string[];
     fileIdsByTag: Map<string, Set<number>>;
+    /** Tags as written on files (and registered names); what is persisted. */
+    explicitTags: string[];
+    explicitFileIdsByTag: Map<string, Set<number>>;
     registeredTagNames: string[];
     typeConfig: TagTypeConfig;
     tagFilter: TagFilterSelection;
@@ -62,6 +74,8 @@ interface TagState {
     setTagType: (tagName: string, typeName: string) => void;
     setIncludeInKitNearness: (tagName: string, include: boolean) => void;
     setIncludeInEffectsPresence: (tagName: string, include: boolean) => void;
+    /** Replace the tags that `tagName` implies; an empty list removes the rule. */
+    setImpliedTags: (tagName: string, impliedTags: string[]) => void;
     registerTag: (tagName: string, typeName?: string) => string | undefined;
     applyFileTags: (fileId: number, tags: string[], previousTags?: string[]) => void;
     /** Update the tag index for many files in one store notify + persist. */
@@ -91,6 +105,8 @@ const initialTagState: Pick<
     TagState,
     "tags" |
     "fileIdsByTag" |
+    "explicitTags" |
+    "explicitFileIdsByTag" |
     "registeredTagNames" |
     "typeConfig" |
     "tagFilter" |
@@ -99,6 +115,8 @@ const initialTagState: Pick<
 > = {
     tags: [],
     fileIdsByTag: new Map(),
+    explicitTags: [],
+    explicitFileIdsByTag: new Map(),
     registeredTagNames: [],
     typeConfig: configFromPersisted(undefined),
     tagFilter: emptyTagFilter(),
@@ -273,6 +291,7 @@ const commitTypeConfig = (
             typeConfig.tagTypeByName,
             typeConfig.includeInKitNearnessByName,
             typeConfig.includeInEffectsPresenceByName,
+            typeConfig.impliedTagsByName,
         ),
     });
 };
@@ -332,7 +351,7 @@ const commitIncrementalIndex = (
 ): void => {
     const tagList = tagKeysChanged ?
         [...fileIdsByTag.keys()].sort() :
-        get().tags;
+        get().explicitTags;
     const registeredTagNames = dropRegisteredTagsWithFiles(
         get().registeredTagNames,
         fileIdsByTag,
@@ -465,6 +484,11 @@ const mergeTypeConfig = (
         tagTypeByName,
         includeInKitNearnessByName,
         includeInEffectsPresenceByName,
+        impliedTagsByName: rewriteTagRules(
+            typeConfig.impliedTagsByName,
+            sourceNames,
+            targetName,
+        ),
     };
 };
 
@@ -484,10 +508,10 @@ const applyTagRewrite = (
     rewriteTree: (root: TagFilterGroup, source: string) => TagFilterGroup,
 ): void => {
     const state = get();
-    const fileIdsByTag = new Map(state.fileIdsByTag);
+    const fileIdsByTag = new Map(state.explicitFileIdsByTag);
     const targetExisted =
         targetName !== undefined &&
-        (fileIdsByTag.has(targetName) || state.tags.includes(targetName));
+        (fileIdsByTag.has(targetName) || state.explicitTags.includes(targetName));
     const mergedIds = new Set(
         targetName === undefined ? [] : fileIdsByTag.get(targetName),
     );
@@ -548,315 +572,382 @@ const applyTagRewrite = (
     persistCurrentIndexNow(index.tags, index.fileIdsByTag);
 };
 
-const createTagStore: StateCreator<TagState> = (set, get) => ({
-    ...initialTagState,
+/**
+ * Complete a state patch that sets the explicit index (as `tags` /
+ * `fileIdsByTag`) or changes the tag rules: store the explicit index and
+ * publish the effective one in its place.
+ */
+const withEffectiveIndex = (
+    state: TagState,
+    partial: Partial<TagState>,
+): Partial<TagState> => {
+    const indexChanged =
+        partial.tags !== undefined || partial.fileIdsByTag !== undefined;
+    const rules = (partial.typeConfig ?? state.typeConfig).impliedTagsByName;
+    const rulesChanged = rules !== state.typeConfig.impliedTagsByName;
+    if (!indexChanged && !rulesChanged) {
+        return partial;
+    }
+    if (rulesChanged) {
+        setActiveTagRules(rules);
+    }
+    const explicitTags = partial.tags ?? state.explicitTags;
+    const explicitFileIdsByTag =
+        partial.fileIdsByTag ?? state.explicitFileIdsByTag;
+    return {
+        ...partial,
+        explicitTags,
+        explicitFileIdsByTag,
+        ...applyTagRulesToIndex(explicitTags, explicitFileIdsByTag, rules),
+    };
+};
 
-    hydrateFromPersisted: (index: PersistedTagIndex): void => {
-        const { tags, fileIdsByTag } = tagIndexToMaps(index);
-        const scrubbed = scrubSystemTagsFromIndex(fileIdsByTag);
-        const tagList = scrubbed ?
-            [...fileIdsByTag.keys()].sort() :
-            tags.filter((tag) => !isSystemTag(tag));
-        set({
-            tags: tagList,
-            fileIdsByTag,
-            lastTagTouchFileIds: undefined,
-        });
-        if (scrubbed) {
-            persistCurrentIndexNow(tagList, fileIdsByTag);
-        }
-    },
+/**
+ * Store actions write the explicit index as `tags` / `fileIdsByTag` and read
+ * it back from `explicitTags` / `explicitFileIdsByTag`; {@link withEffectiveIndex}
+ * swaps in the effective index on every write.
+ */
+const createTagStore: StateCreator<TagState> = (rawSet, get) => {
+    const set = (partial: Partial<TagState>): void => {
+        rawSet(withEffectiveIndex(get(), partial));
+    };
+    return {
+        ...initialTagState,
 
-    hydrateTagTypes: (config: PersistedTagTypeConfig | undefined): void => {
-        set({
-            typeConfig: configFromPersisted(config),
-            lastTagTouchFileIds: undefined,
-        });
-    },
+        hydrateFromPersisted: (index: PersistedTagIndex): void => {
+            const { tags, fileIdsByTag } = tagIndexToMaps(index);
+            const scrubbed = scrubSystemTagsFromIndex(fileIdsByTag);
+            const tagList = scrubbed ?
+                [...fileIdsByTag.keys()].sort() :
+                tags.filter((tag) => !isSystemTag(tag));
+            set({
+                tags: tagList,
+                fileIdsByTag,
+                lastTagTouchFileIds: undefined,
+            });
+            if (scrubbed) {
+                persistCurrentIndexNow(tagList, fileIdsByTag);
+            }
+        },
 
-    hydrateRegisteredTags: (names: string[] | undefined): void => {
-        const registeredTagNames = [...(names ?? [])].sort();
-        const { tags, fileIdsByTag } = mergeRegisteredTagsIntoIndex(
-            get().tags,
-            get().fileIdsByTag,
-            registeredTagNames,
-        );
-        set({
-            registeredTagNames,
-            tags,
-            fileIdsByTag,
-            lastTagTouchFileIds: undefined,
-        });
-    },
+        hydrateTagTypes: (config: PersistedTagTypeConfig | undefined): void => {
+            set({
+                typeConfig: configFromPersisted(config),
+                lastTagTouchFileIds: undefined,
+            });
+        },
 
-    rebuildFromFiles: (files: EnteFile[]): void => {
-        const index = buildTagIndex(files);
-        const { tags, fileIdsByTag } = tagIndexToMaps(index);
-        const registeredTagNames = dropRegisteredTagsWithFiles(
-            get().registeredTagNames,
-            fileIdsByTag,
-            tags,
-        );
-        const merged = mergeRegisteredTagsIntoIndex(
-            tags,
-            fileIdsByTag,
-            registeredTagNames,
-        );
-        if (registeredTagNames.length !== get().registeredTagNames.length) {
-            persistRegisteredTags(registeredTagNames);
-        }
-        set({
-            tags: merged.tags,
-            fileIdsByTag: merged.fileIdsByTag,
-            registeredTagNames,
-            lastTagTouchFileIds: undefined,
-        });
-        persistCurrentIndexNow(merged.tags, merged.fileIdsByTag);
-    },
+        hydrateRegisteredTags: (names: string[] | undefined): void => {
+            const registeredTagNames = [...(names ?? [])].sort();
+            const { tags, fileIdsByTag } = mergeRegisteredTagsIntoIndex(
+                get().explicitTags,
+                get().explicitFileIdsByTag,
+                registeredTagNames,
+            );
+            set({
+                registeredTagNames,
+                tags,
+                fileIdsByTag,
+                lastTagTouchFileIds: undefined,
+            });
+        },
 
-    updateTagFilter: (
-        target: TagFilterTarget,
-        update: (filter: TagFilterSelection) => TagFilterSelection,
-    ): void => {
-        set(patchFilterForTarget(target, update(filterForTarget(get(), target))));
-    },
+        rebuildFromFiles: (files: EnteFile[]): void => {
+            const index = buildTagIndex(files);
+            const { tags, fileIdsByTag } = tagIndexToMaps(index);
+            const registeredTagNames = dropRegisteredTagsWithFiles(
+                get().registeredTagNames,
+                fileIdsByTag,
+                tags,
+            );
+            const merged = mergeRegisteredTagsIntoIndex(
+                tags,
+                fileIdsByTag,
+                registeredTagNames,
+            );
+            if (registeredTagNames.length !== get().registeredTagNames.length) {
+                persistRegisteredTags(registeredTagNames);
+            }
+            set({
+                tags: merged.tags,
+                fileIdsByTag: merged.fileIdsByTag,
+                registeredTagNames,
+                lastTagTouchFileIds: undefined,
+            });
+            persistCurrentIndexNow(merged.tags, merged.fileIdsByTag);
+        },
 
-    clearAlbumViewFilter: (): void => {
-        set({ albumViewFilter: emptyTagFilter() });
-    },
+        updateTagFilter: (
+            target: TagFilterTarget,
+            update: (filter: TagFilterSelection) => TagFilterSelection,
+        ): void => {
+            set(patchFilterForTarget(target, update(filterForTarget(get(), target))));
+        },
 
-    ensureTagType: (typeName: string): void => {
-        const normalized = normalizeTagTypeName(typeName);
-        if (!normalized || isReservedTag(normalized)) {
-            return;
-        }
-        const { typeConfig } = get();
-        if (typeConfig.types.includes(normalized)) {
-            return;
-        }
-        commitTypeConfig(set, {
-            ...typeConfig,
-            types: [...typeConfig.types, normalized],
-        });
-    },
+        clearAlbumViewFilter: (): void => {
+            set({ albumViewFilter: emptyTagFilter() });
+        },
 
-    setTagType: (tagName: string, typeName: string): void => {
-        const normalizedTag = normalizeTagName(tagName);
-        const normalizedType = normalizeTagTypeName(typeName);
-        if (!normalizedTag || !normalizedType || isReservedTag(normalizedTag)) {
-            return;
-        }
-        get().ensureTagType(normalizedType);
-        const { typeConfig } = get();
-        const tagTypeByName = new Map(typeConfig.tagTypeByName);
-        tagTypeByName.set(normalizedTag, normalizedType);
-        commitTypeConfig(set, { ...typeConfig, tagTypeByName });
-    },
+        ensureTagType: (typeName: string): void => {
+            const normalized = normalizeTagTypeName(typeName);
+            if (!normalized || isReservedTag(normalized)) {
+                return;
+            }
+            const { typeConfig } = get();
+            if (typeConfig.types.includes(normalized)) {
+                return;
+            }
+            commitTypeConfig(set, {
+                ...typeConfig,
+                types: [...typeConfig.types, normalized],
+            });
+        },
 
-    setIncludeInKitNearness: (tagName: string, include: boolean): void => {
-        const normalizedTag = normalizeTagName(tagName);
-        if (!normalizedTag || isReservedTag(normalizedTag)) {
-            return;
-        }
-        const { typeConfig } = get();
-        const includeInKitNearnessByName = new Map(
-            typeConfig.includeInKitNearnessByName,
-        );
-        if (include) {
-            includeInKitNearnessByName.set(normalizedTag, true);
-        } else {
-            includeInKitNearnessByName.delete(normalizedTag);
-        }
-        commitTypeConfig(set, { ...typeConfig, includeInKitNearnessByName });
-    },
+        setTagType: (tagName: string, typeName: string): void => {
+            const normalizedTag = normalizeTagName(tagName);
+            const normalizedType = normalizeTagTypeName(typeName);
+            if (!normalizedTag || !normalizedType || isReservedTag(normalizedTag)) {
+                return;
+            }
+            get().ensureTagType(normalizedType);
+            const { typeConfig } = get();
+            const tagTypeByName = new Map(typeConfig.tagTypeByName);
+            tagTypeByName.set(normalizedTag, normalizedType);
+            commitTypeConfig(set, { ...typeConfig, tagTypeByName });
+        },
 
-    setIncludeInEffectsPresence: (tagName: string, include: boolean): void => {
-        const normalizedTag = normalizeTagName(tagName);
-        if (!normalizedTag || isReservedTag(normalizedTag)) {
-            return;
-        }
-        const { typeConfig } = get();
-        const includeInEffectsPresenceByName = new Map(
-            typeConfig.includeInEffectsPresenceByName,
-        );
-        if (include) {
-            includeInEffectsPresenceByName.delete(normalizedTag);
-        } else {
-            includeInEffectsPresenceByName.set(normalizedTag, false);
-        }
-        // Full gallery refilter — presence changes can move many files in/out
-        // of tagged/untagged, not just the last touched file.
-        commitTypeConfig(
-            set,
-            { ...typeConfig, includeInEffectsPresenceByName },
-            { lastTagTouchFileIds: undefined },
-        );
-    },
+        setIncludeInKitNearness: (tagName: string, include: boolean): void => {
+            const normalizedTag = normalizeTagName(tagName);
+            if (!normalizedTag || isReservedTag(normalizedTag)) {
+                return;
+            }
+            const { typeConfig } = get();
+            const includeInKitNearnessByName = new Map(
+                typeConfig.includeInKitNearnessByName,
+            );
+            if (include) {
+                includeInKitNearnessByName.set(normalizedTag, true);
+            } else {
+                includeInKitNearnessByName.delete(normalizedTag);
+            }
+            commitTypeConfig(set, { ...typeConfig, includeInKitNearnessByName });
+        },
 
-    registerTag: (tagName: string, typeName?: string): string | undefined => {
-        const name = normalizeTagName(tagName);
-        if (!name || isReservedTag(name)) {
-            return undefined;
-        }
-        const { tags, fileIdsByTag, registeredTagNames } = get();
-        if (tags.includes(name)) {
-            return undefined;
-        }
-        const type =
-            normalizeTagTypeName(typeName ?? "") ?? DEFAULT_TAG_TYPE;
-        get().ensureTagType(type);
-        get().setTagType(name, type);
-        const nextRegistered = [...registeredTagNames, name].sort();
-        const fileIdsByTagNext = new Map(fileIdsByTag);
-        fileIdsByTagNext.set(name, new Set());
-        const tagList = [...tags, name].sort();
-        set({
-            tags: tagList,
-            fileIdsByTag: fileIdsByTagNext,
-            registeredTagNames: nextRegistered,
-            lastTagTouchFileIds: undefined,
-        });
-        persistCurrentIndexNow(tagList, fileIdsByTagNext);
-        persistRegisteredTags(nextRegistered);
-        return name;
-    },
+        setIncludeInEffectsPresence: (tagName: string, include: boolean): void => {
+            const normalizedTag = normalizeTagName(tagName);
+            if (!normalizedTag || isReservedTag(normalizedTag)) {
+                return;
+            }
+            const { typeConfig } = get();
+            const includeInEffectsPresenceByName = new Map(
+                typeConfig.includeInEffectsPresenceByName,
+            );
+            if (include) {
+                includeInEffectsPresenceByName.delete(normalizedTag);
+            } else {
+                includeInEffectsPresenceByName.set(normalizedTag, false);
+            }
+            // Full gallery refilter — presence changes can move many files in/out
+            // of tagged/untagged, not just the last touched file.
+            commitTypeConfig(
+                set,
+                { ...typeConfig, includeInEffectsPresenceByName },
+                { lastTagTouchFileIds: undefined },
+            );
+        },
 
-    applyFileTags: (fileId: number, tags: string[], previousTags?: string[]): void => {
-        get().applyFilesTags([{ fileId, tags, previousTags }]);
-    },
+        setImpliedTags: (tagName: string, impliedTags: string[]): void => {
+            const normalizedTag = normalizeTagName(tagName);
+            if (!normalizedTag || isReservedTag(normalizedTag)) {
+                return;
+            }
+            const implied = normalizeTagNameList(impliedTags)
+                .filter((tag) => tag !== normalizedTag && !isReservedTag(tag))
+                .sort();
+            const { typeConfig } = get();
+            const impliedTagsByName = new Map(typeConfig.impliedTagsByName);
+            if (implied.length > 0) {
+                impliedTagsByName.set(normalizedTag, implied);
+            } else {
+                impliedTagsByName.delete(normalizedTag);
+            }
+            // Full refilter — a rule moves every file with the tag.
+            commitTypeConfig(
+                set,
+                { ...typeConfig, impliedTagsByName },
+                { lastTagTouchFileIds: undefined },
+            );
+        },
 
-    applyFilesTags: (
-        updates: Array<{
-            fileId: number;
-            tags: string[];
-            previousTags?: string[];
-        }>,
-    ): void => {
-        if (!updates.length) {
-            return;
-        }
-        const fileIdsByTag = new Map(get().fileIdsByTag);
-        const ownedTags = new Set<string>();
-        const touchedTagNames = updates.flatMap(({ tags }) =>
-            tags.filter((tag) => !isSystemTag(tag)));
-        let tagKeysChanged = false;
+        registerTag: (tagName: string, typeName?: string): string | undefined => {
+            const name = normalizeTagName(tagName);
+            if (!name || isReservedTag(name)) {
+                return undefined;
+            }
+            const {
+                explicitTags: tags,
+                explicitFileIdsByTag: fileIdsByTag,
+                registeredTagNames,
+            } = get();
+            if (tags.includes(name)) {
+                return undefined;
+            }
+            const type =
+                normalizeTagTypeName(typeName ?? "") ?? DEFAULT_TAG_TYPE;
+            get().ensureTagType(type);
+            get().setTagType(name, type);
+            const nextRegistered = [...registeredTagNames, name].sort();
+            const fileIdsByTagNext = new Map(fileIdsByTag);
+            fileIdsByTagNext.set(name, new Set());
+            const tagList = [...tags, name].sort();
+            set({
+                tags: tagList,
+                fileIdsByTag: fileIdsByTagNext,
+                registeredTagNames: nextRegistered,
+                lastTagTouchFileIds: undefined,
+            });
+            persistCurrentIndexNow(tagList, fileIdsByTagNext);
+            persistRegisteredTags(nextRegistered);
+            return name;
+        },
 
-        const canUseIncremental = updates.every(
-            (update) => update.previousTags !== undefined,
-        );
+        applyFileTags: (fileId: number, tags: string[], previousTags?: string[]): void => {
+            get().applyFilesTags([{ fileId, tags, previousTags }]);
+        },
 
-        if (canUseIncremental) {
-            for (const { fileId, tags, previousTags } of updates) {
-                if (applyIncrementalFileTags(
+        applyFilesTags: (
+            updates: Array<{
+                fileId: number;
+                tags: string[];
+                previousTags?: string[];
+            }>,
+        ): void => {
+            if (!updates.length) {
+                return;
+            }
+            const fileIdsByTag = new Map(get().explicitFileIdsByTag);
+            const ownedTags = new Set<string>();
+            const touchedTagNames = updates.flatMap(({ tags }) =>
+                tags.filter((tag) => !isSystemTag(tag)));
+            let tagKeysChanged = false;
+
+            const canUseIncremental = updates.every(
+                (update) => update.previousTags !== undefined,
+            );
+
+            if (canUseIncremental) {
+                for (const { fileId, tags, previousTags } of updates) {
+                    if (applyIncrementalFileTags(
+                        fileIdsByTag,
+                        ownedTags,
+                        fileId,
+                        previousTags!,
+                        tags,
+                    )) {
+                        tagKeysChanged = true;
+                    }
+                }
+            } else {
+                removeFilesFromIndex(
                     fileIdsByTag,
                     ownedTags,
-                    fileId,
-                    previousTags!,
-                    tags,
-                )) {
-                    tagKeysChanged = true;
+                    new Set(updates.map((update) => update.fileId)),
+                );
+                for (const { fileId, tags } of updates) {
+                    for (const tag of tags) {
+                        if (isSystemTag(tag)) {
+                            continue;
+                        }
+                        ownedBucket(fileIdsByTag, ownedTags, tag).add(fileId);
+                    }
                 }
+                tagKeysChanged = true;
             }
-        } else {
-            removeFilesFromIndex(
+
+            if (scrubSystemTagsFromIndex(fileIdsByTag)) {
+                tagKeysChanged = true;
+            }
+
+            commitIncrementalIndex(
+                set,
+                get,
+                fileIdsByTag,
+                tagKeysChanged,
+                touchedTagNames,
+                updates.map((update) => update.fileId),
+            );
+        },
+
+        applyLibraryFilesChange: ({
+            removedFileIds,
+            addedFiles,
+        }: {
+            removedFileIds: Iterable<number>;
+            addedFiles: readonly EnteFile[];
+        }): void => {
+            const fileIdsByTag = new Map(get().explicitFileIdsByTag);
+            const ownedTags = new Set<string>();
+            // Added ids are dropped first so a replaced file loses its old tags.
+            const removed = new Set(removedFileIds);
+            for (const file of addedFiles) {
+                removed.add(file.id);
+            }
+            let tagKeysChanged = removeFilesFromIndex(
                 fileIdsByTag,
                 ownedTags,
-                new Set(updates.map((update) => update.fileId)),
+                removed,
             );
-            for (const { fileId, tags } of updates) {
-                for (const tag of tags) {
-                    if (isSystemTag(tag)) {
-                        continue;
+            const touchedTagNames: string[] = [];
+            for (const file of addedFiles) {
+                for (const tag of extractUserTags(file)) {
+                    if (!fileIdsByTag.has(tag)) {
+                        tagKeysChanged = true;
                     }
-                    ownedBucket(fileIdsByTag, ownedTags, tag).add(fileId);
+                    ownedBucket(fileIdsByTag, ownedTags, tag).add(file.id);
+                    touchedTagNames.push(tag);
                 }
             }
-            tagKeysChanged = true;
-        }
-
-        if (scrubSystemTagsFromIndex(fileIdsByTag)) {
-            tagKeysChanged = true;
-        }
-
-        commitIncrementalIndex(
-            set,
-            get,
-            fileIdsByTag,
-            tagKeysChanged,
-            touchedTagNames,
-            updates.map((update) => update.fileId),
-        );
-    },
-
-    applyLibraryFilesChange: ({
-        removedFileIds,
-        addedFiles,
-    }: {
-        removedFileIds: Iterable<number>;
-        addedFiles: readonly EnteFile[];
-    }): void => {
-        const fileIdsByTag = new Map(get().fileIdsByTag);
-        const ownedTags = new Set<string>();
-        // Added ids are dropped first so a replaced file loses its old tags.
-        const removed = new Set(removedFileIds);
-        for (const file of addedFiles) {
-            removed.add(file.id);
-        }
-        let tagKeysChanged = removeFilesFromIndex(
-            fileIdsByTag,
-            ownedTags,
-            removed,
-        );
-        const touchedTagNames: string[] = [];
-        for (const file of addedFiles) {
-            for (const tag of extractUserTags(file)) {
-                if (!fileIdsByTag.has(tag)) {
-                    tagKeysChanged = true;
-                }
-                ownedBucket(fileIdsByTag, ownedTags, tag).add(file.id);
-                touchedTagNames.push(tag);
-            }
-        }
-        if (ownedTags.size === 0) {
+            if (ownedTags.size === 0) {
             // No bucket held or gained any of these files.
-            return;
-        }
+                return;
+            }
 
-        commitIncrementalIndex(
-            set,
-            get,
-            fileIdsByTag,
-            tagKeysChanged,
-            touchedTagNames,
-            undefined,
-        );
-    },
+            commitIncrementalIndex(
+                set,
+                get,
+                fileIdsByTag,
+                tagKeysChanged,
+                touchedTagNames,
+                undefined,
+            );
+        },
 
-    applyTagRename: (oldName: string, newName: string): void => {
-        if (!get().fileIdsByTag.has(oldName)) {
-            return;
-        }
-        applyTagRewrite(set, get, [oldName], newName, (root, source) =>
-            renameTagInTree(root, source, newName));
-    },
+        applyTagRename: (oldName: string, newName: string): void => {
+            if (!get().fileIdsByTag.has(oldName)) {
+                return;
+            }
+            applyTagRewrite(set, get, [oldName], newName, (root, source) =>
+                renameTagInTree(root, source, newName));
+        },
 
-    applyTagDelete: (tagName: string): void => {
-        applyTagRewrite(set, get, [tagName], undefined, removeTagFromTree);
-    },
+        applyTagDelete: (tagName: string): void => {
+            applyTagRewrite(set, get, [tagName], undefined, removeTagFromTree);
+        },
 
-    applyTagMerge: (sourceNames: string[], targetName: string): void => {
-        applyTagRewrite(set, get, sourceNames, targetName, removeTagFromTree);
-    },
+        applyTagMerge: (sourceNames: string[], targetName: string): void => {
+            applyTagRewrite(set, get, sourceNames, targetName, removeTagFromTree);
+        },
 
-    reset: (): void => {
-        tagIndexSaver.cancel();
-        set({
-            ...initialTagState,
-            typeConfig: configFromPersisted(undefined),
-            registeredTagNames: [],
-        });
-    },
-});
+        reset: (): void => {
+            tagIndexSaver.cancel();
+            set({
+                ...initialTagState,
+                typeConfig: configFromPersisted(undefined),
+                registeredTagNames: [],
+            });
+        },
+    };
+};
 
 export const useTagStore = create<TagState>(createTagStore);
 

@@ -1,8 +1,8 @@
 import type { EnteFile } from "ente-media/file";
 import { FileType } from "ente-media/file-type";
 import { isTagIncludedInEffectsPresence, typeForTag } from "@/lib/tag-types";
+import { extractEffectiveTags } from "@/lib/tag-rules";
 import {
-    extractUserTags,
     isManuallyCroppedFile,
     isManuallyRotatedFile,
     isSystemTag,
@@ -603,7 +603,7 @@ const exactUserTagSetIds = (
         if (!file) {
             continue;
         }
-        if (tagSetsEqual(extractUserTags(file), required)) {
+        if (tagSetsEqual(extractEffectiveTags(file), required)) {
             matched.add(id);
         }
     }

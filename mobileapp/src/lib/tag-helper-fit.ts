@@ -15,7 +15,7 @@ import { isEnteVideoFile } from "@/lib/media-kind";
 import { sortFilesByUpload } from "@/lib/sort-files";
 import type { TagPreset } from "@/lib/tag-presets";
 import { isTagIncludedInEffectsPresence } from "@/lib/tag-types";
-import { extractUserTags } from "@/lib/tags";
+import { extractEffectiveTags } from "@/lib/tag-rules";
 import { embeddingCosineDistance } from "@/lib/similarity-clip";
 import { isFileArchivedLocally } from "@/lib/visibility-outbox";
 import type { EnteFile } from "ente-media/file";
@@ -69,7 +69,7 @@ export const isFileUntagged = (
 ): boolean => {
     const isPresent = (tag: string): boolean =>
         isTagIncludedInEffectsPresence(tag, includeInEffectsPresenceByName);
-    return !extractUserTags(file).some(isPresent);
+    return !extractEffectiveTags(file).some(isPresent);
 };
 
 /**

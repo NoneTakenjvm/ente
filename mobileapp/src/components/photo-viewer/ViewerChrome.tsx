@@ -56,6 +56,8 @@ interface ViewerChromeProps {
     showSetRelative: boolean;
     relativeStartFileId: number | undefined;
     tags: string[];
+    /** Tags added by tag rules; shown after {@link tags}, not editable. */
+    impliedTags: string[];
     tagSaveBusy: boolean;
     showTagPicker: boolean;
     errors: { tag?: string; favorite?: string; delete?: string };
@@ -99,6 +101,7 @@ export function ViewerChrome({
     showSetRelative,
     relativeStartFileId,
     tags,
+    impliedTags,
     tagSaveBusy,
     showTagPicker,
     errors,
@@ -335,7 +338,7 @@ export function ViewerChrome({
                         </Button>
                     ) : null}
                     <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain">
-                        {tags.length === 0 ? (
+                        {tags.length === 0 && impliedTags.length === 0 ? (
                             <span className="shrink-0 text-xs text-muted-foreground">
                                 {readOnly ? "" : "No tags"}
                             </span>
@@ -348,7 +351,16 @@ export function ViewerChrome({
                                 >
                                     <span className="truncate">{tag}</span>
                                 </Badge>
-                            ))
+                            )).concat(impliedTags.map((tag) => (
+                                <Badge
+                                    key={`implied:${tag}`}
+                                    variant="outline"
+                                    className="max-w-[12rem] shrink-0 text-muted-foreground"
+                                    title="Added by a tag rule"
+                                >
+                                    <span className="truncate">{tag}</span>
+                                </Badge>
+                            )))
                         )}
                     </div>
                 </div>
