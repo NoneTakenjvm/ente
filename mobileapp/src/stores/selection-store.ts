@@ -38,6 +38,8 @@ interface SelectionState {
     setStampSheetOpen: (open: boolean) => void;
     bumpRotate: (fileId: number) => void;
     clearPendingRotations: () => void;
+    /** Add a suggested draft in rotate mode unless the file already has one. */
+    suggestRotation: (fileId: number, degrees: RotationDegrees) => void;
     /** Add a draft crop; does nothing when the file already has one. */
     addPendingCrop: (fileId: number, crop: PendingCrop) => void;
     setPendingCropRect: (fileId: number, rect: NormalizedCropRect) => void;
@@ -187,6 +189,13 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
 
     clearPendingRotations: (): void => {
         set({ pendingRotations: {} });
+    },
+
+    suggestRotation: (fileId: number, degrees: RotationDegrees): void => {
+        set((state) =>
+            state.mode !== "rotate" || fileId in state.pendingRotations ?
+                {} :
+                { pendingRotations: { ...state.pendingRotations, [fileId]: degrees } });
     },
 
     addPendingCrop: (fileId: number, crop: PendingCrop): void => {

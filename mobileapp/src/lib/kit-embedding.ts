@@ -225,6 +225,27 @@ const embedBatchInWorker = async (
 };
 
 /**
+ * Embed image bytes in the CLIP worker without touching the index. Results are
+ * parallel to `items`; a failed image has no vector.
+ */
+export const embedImagesInWorker = async (
+    items: Array<{ fileId: number; bytes: Uint8Array }>,
+): Promise<EmbedBatchResults> => {
+    await ensureKitEmbeddingWorkerReady();
+    const batchSize = resolveKitEmbeddingBatchSize(
+        activeDevice ?? "wasm",
+        useSettingsStore.getState().clipEmbeddingBatchSize,
+    );
+    const results: EmbedBatchResults = [];
+    for (let start = 0; start < items.length; start += batchSize) {
+        results.push(
+            ...(await embedBatchInWorker(items.slice(start, start + batchSize))),
+        );
+    }
+    return results;
+};
+
+/**
  * Embed a short text prompt with the CLIP text tower, in the CLIP worker.
  * The text never leaves the device and is not logged.
  */

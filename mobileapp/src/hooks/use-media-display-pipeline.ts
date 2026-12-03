@@ -32,6 +32,7 @@ import {
     rankFileIdsByText,
 } from "@/lib/clip-text";
 import { sortFilesByTagFilterFit } from "@/lib/tag-filter-fit-sort";
+import { sortFilesByRotationLikelihood } from "@/lib/rotation-sort";
 import { isEnteVideoFile } from "@/lib/media-kind";
 import { buildKitEmbeddingPrototypes } from "@/lib/kit-nearness-embedding-eval";
 import { DEFAULT_KIT_EMBEDDING_GENOME } from "@/lib/kit-nearness-embedding-genome";
@@ -204,6 +205,7 @@ export function useMediaDisplayPipeline({
         ordering?.kind === "tagFilterFit" ||
         (ordering?.kind === "relative" && initialLoadDone) ||
         ordering?.kind === "textMatch" ||
+        ordering?.kind === "rotation" ||
         nearnessActive;
 
     useEffect(() => {
@@ -886,6 +888,15 @@ export function useMediaDisplayPipeline({
                         ),
                 );
             }
+            case "rotation":
+                return reuseComputedOrder(
+                    `rotation:${embeddingHydrated ? "1" : "0"}:${embeddingCount}`,
+                    () =>
+                        sortFilesByRotationLikelihood(
+                            filteredFiles,
+                            useEmbeddingIndexStore.getState().entries,
+                        ),
+                );
             case "uploadedAt": {
                 const { direction } = ordering;
                 return reuseComputedOrder(`uploaded:${direction}`, () =>
@@ -930,6 +941,7 @@ export function useMediaDisplayPipeline({
                 return filteredFiles;
         }
     }, [
+        embeddingCount,
         embeddingHydrated,
         filteredFiles,
         frozenNearnessOrderIds,

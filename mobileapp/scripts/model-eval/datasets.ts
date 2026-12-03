@@ -32,6 +32,7 @@ const tarBinary =
 
 const datasets: Dataset[] = [
     { name: "coco-val2017", run: prepareCoco },
+    { name: "coco-val2017-sample", run: prepareCocoSample },
     { name: "mirflickr25k", run: prepareMirflickr },
     { name: "california-nd", run: prepareCalifornia },
     { name: "copydays", run: prepareCopydays },
@@ -94,6 +95,58 @@ function prepareCoco(): void {
         licenseNote:
             "Images: Flickr terms of use, per-image licences (see COCO); annotations CC BY 4.0. https://cocodataset.org/#termsofuse",
         images,
+    });
+}
+
+/**
+ * The first 1000 COCO 2017 val images (by id), fetched one by one instead of
+ * the 780 MB zip. No labels. The id list comes from the zip's central
+ * directory, read with a range request on its last 600 KB.
+ */
+function prepareCocoSample(): void {
+    const zipUrl = "http://images.cocodataset.org/zips/val2017.zip";
+    const imageBase = "http://images.cocodataset.org/val2017/";
+    const dir = datasetDir("coco-val2017-sample");
+    const imagesDir = join(dir, "images");
+    mkdirSync(imagesDir, { recursive: true });
+
+    const directory = execFileSync("curl.exe", ["-sS", "--fail", "-r", "-600000", zipUrl]);
+    const ids = [
+        ...new Set(
+            [...directory.toString("latin1").matchAll(/val2017\/(\d{12})\.jpg/g)].map(
+                (match) => match[1]!,
+            ),
+        ),
+    ]
+        .sort()
+        .slice(0, 1000);
+
+    const missing = ids.filter((id) => !existsSync(join(imagesDir, `${id}.jpg`)));
+    if (missing.length > 0) {
+        console.log(`downloading ${missing.length} images`);
+        const config = join(dir, "_curl.txt");
+        writeFileSync(
+            config,
+            missing
+                .map((id) => `url = "${imageBase}${id}.jpg"\noutput = "${join(imagesDir, `${id}.jpg`).replace(/\\/g, "/")}"`)
+                .join("\n"),
+        );
+        execFileSync(
+            "curl.exe",
+            ["--parallel", "--parallel-max", "16", "--fail", "--retry", "5", "-sS", "-K", config],
+            { stdio: "inherit" },
+        );
+    }
+
+    writeManifest(dir, {
+        dataset: "coco-val2017-sample",
+        source: [zipUrl, `${imageBase}<id>.jpg`],
+        licenseNote:
+            "Images: Flickr terms of use, per-image licences (see COCO). https://cocodataset.org/#termsofuse",
+        images: readableImages(dir, "images").map((file) => ({
+            id: basename(file, extname(file)),
+            file,
+        })),
     });
 }
 

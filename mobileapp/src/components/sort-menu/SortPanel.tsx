@@ -74,6 +74,11 @@ const DIRECTION_SORT_SECTIONS: readonly DirectionSortSection[] = [
         ],
     },
     {
+        kind: "rotation",
+        title: "Needs rotating",
+        options: [{ value: "likely", label: "Most likely first" }],
+    },
+    {
         kind: "tagFilterFit",
         title: "Tag filter fit",
         options: [

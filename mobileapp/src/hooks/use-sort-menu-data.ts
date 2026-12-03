@@ -28,6 +28,7 @@ export const useHydrateIndexesForOrdering = (
         kind === "relative" ||
         kind === "nearness" ||
         kind === "textMatch" ||
+        kind === "rotation" ||
         hasKits;
 
     useEffect(() => {

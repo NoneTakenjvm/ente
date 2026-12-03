@@ -13,6 +13,7 @@ import { SelectionActionFooter } from "@/components/SelectionActionFooter";
 import { StampToolFooter } from "@/components/StampToolFooter";
 import { ThumbnailGrid } from "@/components/ThumbnailGrid";
 import { useMediaGridSelection } from "@/hooks/use-media-grid-selection";
+import { useRotationSuggestions } from "@/hooks/use-rotation-suggestions";
 import { SELECTION_FOOTER_INSET_PX } from "@/lib/selection";
 import type { GridSection } from "@/lib/date-sections";
 import { useSelectionStore } from "@/stores/selection-store";
@@ -74,6 +75,7 @@ export function FilteredMediaView({
     }, [resetSelection]);
 
     const gridSelection = useMediaGridSelection();
+    useRotationSuggestions(files);
 
     const toolActive = mode !== "none";
     const footerInsetPx = toolActive ? SELECTION_FOOTER_INSET_PX : 0;
