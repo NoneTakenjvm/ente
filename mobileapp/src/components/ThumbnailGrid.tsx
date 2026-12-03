@@ -14,7 +14,13 @@ import {
     FixedSizeList,
     type ListChildComponentProps,
 } from "react-window";
-import { CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
+import {
+    CalendarDays,
+    ChevronDown,
+    ChevronRight,
+    ChevronsDownUp,
+    ChevronsUpDown,
+} from "lucide-react";
 import type { GalleryColumnCount } from "@/lib/app-settings";
 import type { GridSection } from "@/lib/date-sections";
 import { noteGalleryScrollActivity } from "@/lib/gallery-scroll-activity";
@@ -46,6 +52,7 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -240,6 +247,7 @@ interface SizedMasonryGridProps {
     /** Section labels whose tiles are hidden. */
     collapsedLabels: ReadonlySet<string>;
     onToggleSection: (label: string) => void;
+    onSetAllCollapsed: (collapsed: boolean) => void;
     squareTiles: boolean;
 }
 
@@ -258,11 +266,12 @@ function SizedMasonryGrid({
     sections,
     collapsedLabels,
     onToggleSection,
+    onSetAllCollapsed,
     squareTiles,
 }: SizedMasonryGridProps): JSX.Element {
     const [scrollTop, setScrollTop] = useState<number>(0);
-    /** Header y to scroll to once the layout it belongs to has rendered. */
-    const [jumpTargetY, setJumpTargetY] = useState<number>();
+    /** Header label to scroll to once the layout it belongs to has rendered. */
+    const [jumpTargetLabel, setJumpTargetLabel] = useState<string>();
     const scrollerRef = useRef<HTMLDivElement>(null);
 
     const placedLayout: MasonryLayout = useMemo(
@@ -310,17 +319,20 @@ function SizedMasonryGrid({
         setScrollTop((prev) => (prev === next ? prev : next));
     }, [height, placedLayout.totalHeight, viewOrderKey]);
 
-    // Runs after the layout commits, so a section expanded by the jump is tall enough.
+    // Runs after the layout commits, so the header's y reflects any collapse change.
     useEffect(() => {
         const node = scrollerRef.current;
-        if (jumpTargetY === undefined || !node) {
+        if (jumpTargetLabel === undefined || !node) {
             return;
         }
+        const header = placedLayout.headers.find(
+            (candidate) => candidate.label === jumpTargetLabel,
+        );
         noteGalleryScrollActivity();
-        node.scrollTop = jumpTargetY;
+        node.scrollTop = header?.y ?? 0;
         setScrollTop(node.scrollTop);
-        setJumpTargetY(undefined);
-    }, [jumpTargetY, placedLayout]);
+        setJumpTargetLabel(undefined);
+    }, [jumpTargetLabel, placedLayout]);
 
     // "Set Relative" re-ranks the whole gallery: start at the closest images.
     const relativeAnchorEpoch = useUIStore((s) => s.relativeAnchorEpoch);
@@ -365,21 +377,38 @@ function SizedMasonryGrid({
         setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop));
     };
 
-    const jumpToHeader = (label: string, y: number, collapsed: boolean): void => {
+    // Headers are y-ordered; the current one is the last that starts at or above the top.
+    const headers = placedLayout.headers;
+    let currentIndex = 0;
+    while (
+        currentIndex + 1 < headers.length &&
+        headers[currentIndex + 1]!.y <= scrollTop
+    ) {
+        currentIndex += 1;
+    }
+
+    const jumpToHeader = (label: string, collapsed: boolean): void => {
         // Jumping to a hidden day is a request to see it.
         if (collapsed) {
             onToggleSection(label);
         }
-        setJumpTargetY(y);
+        setJumpTargetLabel(label);
+    };
+
+    const setAllCollapsed = (collapsed: boolean): void => {
+        onSetAllCollapsed(collapsed);
+        // Keep the current day in view while everything above it changes height.
+        setJumpTargetLabel(headers[currentIndex]?.label);
     };
 
     return (
         <div className="relative" style={{ width, height }}>
             {placedLayout.headers.length > 1 && (
                 <SectionJumpMenu
-                    headers={placedLayout.headers}
-                    scrollTop={scrollTop}
+                    headers={headers}
+                    currentIndex={currentIndex}
                     onJump={jumpToHeader}
+                    onSetAllCollapsed={setAllCollapsed}
                 />
             )}
             <div
@@ -451,25 +480,22 @@ function SizedMasonryGrid({
 
 interface SectionJumpMenuProps {
     headers: MasonryLayout["headers"];
-    scrollTop: number;
-    onJump: (label: string, y: number, collapsed: boolean) => void;
+    /** Index of the header at the top of the viewport. */
+    currentIndex: number;
+    onJump: (label: string, collapsed: boolean) => void;
+    onSetAllCollapsed: (collapsed: boolean) => void;
 }
 
-/** Floating calendar button listing every date header; picking one scrolls to it. */
+/**
+ * Floating calendar button listing every date header; picking one scrolls to
+ * it. Also collapses or expands every date at once.
+ */
 function SectionJumpMenu({
     headers,
-    scrollTop,
+    currentIndex,
     onJump,
+    onSetAllCollapsed,
 }: SectionJumpMenuProps): JSX.Element {
-    // Headers are y-ordered; the current one is the last that starts at or above the top.
-    let currentIndex = 0;
-    while (
-        currentIndex + 1 < headers.length &&
-        headers[currentIndex + 1]!.y <= scrollTop
-    ) {
-        currentIndex += 1;
-    }
-
     return (
         <DropdownMenu>
             <DropdownMenuTrigger
@@ -486,11 +512,26 @@ function SectionJumpMenu({
                 <CalendarDays />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem
+                    disabled={headers.every((header) => header.collapsed)}
+                    onClick={() => onSetAllCollapsed(true)}
+                >
+                    <ChevronsDownUp />
+                    Collapse all
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                    disabled={headers.every((header) => !header.collapsed)}
+                    onClick={() => onSetAllCollapsed(false)}
+                >
+                    <ChevronsUpDown />
+                    Expand all
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 {headers.map((header, index) => (
                     <DropdownMenuItem
                         key={header.y}
                         className={index === currentIndex ? "font-semibold" : undefined}
-                        onClick={() => onJump(header.label, header.y, header.collapsed)}
+                        onClick={() => onJump(header.label, header.collapsed)}
                     >
                         {header.label}
                         <span className="ml-auto text-muted-foreground">
@@ -536,6 +577,16 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
             return next;
         });
     }, []);
+    const setAllSectionsCollapsed = useCallback(
+        (collapsed: boolean): void => {
+            setCollapsedLabels(
+                collapsed ?
+                    new Set((sections ?? []).map((section) => section.label)) :
+                    new Set(),
+            );
+        },
+        [sections],
+    );
 
     const chrome: CellChrome = useMemo(
         () => ({ onOpenFile, selection, showFileSize, previewRotationById }),
@@ -671,6 +722,7 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
                             sections={sections}
                             collapsedLabels={collapsedLabels}
                             onToggleSection={toggleSection}
+                            onSetAllCollapsed={setAllSectionsCollapsed}
                             squareTiles={!fitTiles}
                         />
                     ) : (
