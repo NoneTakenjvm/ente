@@ -10,8 +10,6 @@ interface SessionViewThumbProps {
     onOpen?: (carouselIndex: number) => void;
     /** Index into the live-files carousel; omit when deleted. */
     carouselIndex?: number;
-    /** Short overlay label, e.g. total focus time. */
-    caption?: string;
 }
 
 /**
@@ -23,7 +21,6 @@ export function SessionViewThumb({
     index,
     onOpen,
     carouselIndex,
-    caption,
 }: SessionViewThumbProps): JSX.Element {
     if (!file) {
         return (
@@ -60,11 +57,6 @@ export function SessionViewThumb({
             aria-label={`Open media ${index + 1}`}
         >
             <ThumbnailImage file={file} />
-            {caption ? (
-                <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[0.65rem] leading-tight text-white">
-                    {caption}
-                </span>
-            ) : null}
         </button>
     );
 }

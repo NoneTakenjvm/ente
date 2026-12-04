@@ -10,6 +10,7 @@ import { AppShell } from "@/components/AppShell";
 import { PageLoader } from "@/components/PageLoader";
 import { SessionListCard } from "@/components/recents/SessionListCard";
 import { SessionViewThumb } from "@/components/recents/SessionViewThumb";
+import { ThumbnailGrid } from "@/components/ThumbnailGrid";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,11 +42,6 @@ const PhotoViewer = dynamic(
 /** `session` shows one session in view order; `focus` ranks every viewed file. */
 type RecentsMode = "list" | "session" | "focus";
 
-interface AlbumEntry {
-    fileId: number;
-    caption?: string;
-}
-
 export default function RecentsPage(): JSX.Element {
     const email = useSessionStore((s) => s.email);
     const sessions = useViewSessionsStore((s) => s.sessions);
@@ -75,15 +71,27 @@ export default function RecentsPage(): JSX.Element {
 
     const focusTotals = useMemo(() => totalFocusByFile(sessions), [sessions]);
 
-    const albumEntries = useMemo((): AlbumEntry[] => {
-        if (mode === "focus") {
-            return focusTotals.map(({ fileId, focusMs }) => ({
-                fileId,
-                caption: formatSessionDuration(focusMs),
-            }));
+    /**
+     * Live files ranked by total focus time. Rendered in the virtualized
+     * {@link ThumbnailGrid}: this can span the whole viewing history, so only
+     * visible thumbnails may load.
+     */
+    const focusFiles = useMemo((): EnteFile[] => {
+        const files: EnteFile[] = [];
+        for (const { fileId } of focusTotals) {
+            const file = filesById.get(fileId) ?? getFileById(fileId);
+            if (file) {
+                files.push(file);
+            }
         }
-        return activeSession?.views.map(({ fileId }) => ({ fileId })) ?? [];
-    }, [activeSession, focusTotals, mode]);
+        return files;
+    }, [filesById, focusTotals, getFileById]);
+
+    const focusIndexByFileId = useMemo(
+        (): Map<number, number> =>
+            new Map(focusFiles.map((file, index) => [file.id, index])),
+        [focusFiles],
+    );
 
     const sessionTiles = useMemo(() => {
         const tiles: {
@@ -91,32 +99,31 @@ export default function RecentsPage(): JSX.Element {
             index: number;
             file: EnteFile | undefined;
             carouselIndex: number | undefined;
-            caption: string | undefined;
         }[] = [];
         let carouselIndex = 0;
-        for (const [index, entry] of albumEntries.entries()) {
-            const file =
-                filesById.get(entry.fileId) ?? getFileById(entry.fileId);
+        for (const [index, view] of (activeSession?.views ?? []).entries()) {
+            const file = filesById.get(view.fileId) ?? getFileById(view.fileId);
             tiles.push({
-                key: `${mode}-${index}-${file?.id ?? "deleted"}`,
+                key: `${index}-${file?.id ?? "deleted"}`,
                 index,
                 file,
                 carouselIndex: file ? carouselIndex : undefined,
-                caption: entry.caption,
             });
             if (file) {
                 carouselIndex += 1;
             }
         }
         return tiles;
-    }, [albumEntries, filesById, getFileById, mode]);
+    }, [activeSession, filesById, getFileById]);
 
     const carouselFiles = useMemo(
         (): EnteFile[] =>
-            sessionTiles
-                .filter((tile) => tile.file !== undefined)
-                .map((tile) => tile.file as EnteFile),
-        [sessionTiles],
+            mode === "focus" ?
+                focusFiles :
+                sessionTiles
+                    .filter((tile) => tile.file !== undefined)
+                    .map((tile) => tile.file as EnteFile),
+        [focusFiles, mode, sessionTiles],
     );
 
     const handleOpenSession = (sessionId: string): void => {
@@ -142,6 +149,13 @@ export default function RecentsPage(): JSX.Element {
     const handleOpenTile = useCallback((carouselIndex: number): void => {
         setViewerIndex(carouselIndex);
     }, []);
+
+    const handleOpenFocusFile = useCallback(
+        (file: EnteFile): void => {
+            setViewerIndex(focusIndexByFileId.get(file.id));
+        },
+        [focusIndexByFileId],
+    );
 
     const handleCloseViewer = useCallback((): void => {
         setViewerIndex(undefined);
@@ -184,6 +198,7 @@ export default function RecentsPage(): JSX.Element {
             title={title}
             email={email}
             onBack={mode === "list" ? undefined : handleBack}
+            mainScrolls={mode !== "focus"}
             actions={
                 mode === "session" && activeSession ? (
                     <Button
@@ -241,7 +256,14 @@ export default function RecentsPage(): JSX.Element {
                         })}
                     </div>
                 )
-            ) : mode === "focus" || activeSession ? (
+            ) : mode === "focus" ? (
+                <div className="flex min-h-0 flex-1 flex-col px-2 pt-2">
+                    <ThumbnailGrid
+                        files={focusFiles}
+                        onOpenFile={handleOpenFocusFile}
+                    />
+                </div>
+            ) : activeSession ? (
                 <div className="grid grid-cols-3 gap-1.5 px-2 py-3 sm:grid-cols-4">
                     {sessionTiles.map((tile) => (
                         <SessionViewThumb
@@ -249,7 +271,6 @@ export default function RecentsPage(): JSX.Element {
                             file={tile.file}
                             index={tile.index}
                             carouselIndex={tile.carouselIndex}
-                            caption={tile.caption}
                             onOpen={handleOpenTile}
                         />
                     ))}

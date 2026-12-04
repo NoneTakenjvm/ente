@@ -28,6 +28,8 @@ type NearnessSource = "kit" | "filter";
  *   gallery filter.
  * - `textMatch`: CLIP match to a typed description; the query lives only in
  *   memory.
+ * - `tagCategoryNearness`: CLIP nearness to whichever tag in `category` each
+ *   file fits closest; frozen on apply like `nearness`.
  */
 export type GalleryOrdering =
     { kind: "viewportFit"; direction: Exclude<ViewportFitSort, "none"> } |
@@ -44,6 +46,7 @@ export type GalleryOrdering =
     } |
     { kind: "nearness"; filter: TagFilterSelection; source: NearnessSource } |
     { kind: "textMatch"; query: string } |
+    { kind: "tagCategoryNearness"; category: string } |
     { kind: "shuffled"; seed: number; fileIds: number[] };
 
 interface UploadJobState {
@@ -131,7 +134,7 @@ interface UIState {
      * order once — library/tag edits must not rebuild until reapply.
      */
     nearnessEpoch: number;
-    /** Rebuild nearness order from the current library (same filter). */
+    /** Rebuild nearness or tag-category order from the current library. */
     reapplyNearness: () => void;
     reconcileMediaShuffle: (fileIds: readonly number[]) => void;
     substituteMediaShuffleFileId: (oldId: number, newId: number) => void;
@@ -144,7 +147,8 @@ export const useUIStore = create<UIState>((set) => {
         setOrdering: (next: GalleryOrdering | undefined): void => {
             set((state) => ({
                 ordering: next,
-                ...(next?.kind === "nearness" ?
+                ...(next?.kind === "nearness" ||
+                next?.kind === "tagCategoryNearness" ?
                     { nearnessEpoch: state.nearnessEpoch + 1 } :
                     {}),
             }));
@@ -238,7 +242,10 @@ export const useUIStore = create<UIState>((set) => {
         nearnessEpoch: 0,
         reapplyNearness: (): void => {
             set((state) => {
-                if (state.ordering?.kind !== "nearness") {
+                if (
+                    state.ordering?.kind !== "nearness" &&
+                    state.ordering?.kind !== "tagCategoryNearness"
+                ) {
                     return state;
                 }
                 return { nearnessEpoch: state.nearnessEpoch + 1 };

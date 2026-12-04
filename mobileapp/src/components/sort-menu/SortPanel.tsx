@@ -7,6 +7,7 @@ import {
     NearnessSection,
     type NearnessView,
 } from "@/components/sort-menu/NearnessSection";
+import { TagCategoryNearnessSection } from "@/components/sort-menu/TagCategoryNearnessSection";
 import { TextMatchSection } from "@/components/sort-menu/TextMatchSection";
 import { ViewportTargetInputs } from "@/components/sort-menu/ViewportTargetInputs";
 import { Button } from "@/components/ui/button";
@@ -31,7 +32,7 @@ interface SortPanelProps {
 /** Orderings that are a single direction choice. */
 type DirectionSortKind = Exclude<
     GalleryOrdering["kind"],
-    "nearness" | "shuffled" | "textMatch"
+    "nearness" | "shuffled" | "textMatch" | "tagCategoryNearness"
 >;
 
 interface DirectionSortSection {
@@ -157,6 +158,10 @@ export function SortPanel({
                     presets={presets}
                     kitPresenceCountById={kitPresenceCountById}
                 />
+            </div>
+            <div>
+                <DropdownMenuSeparator />
+                <TagCategoryNearnessSection sectionState={sectionState} />
             </div>
         </>
     );

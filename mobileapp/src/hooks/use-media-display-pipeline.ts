@@ -50,6 +50,10 @@ import {
     type KitMarginsRankingInput,
 } from "@/lib/kit-nearness-margins-job";
 import { matchNearnessFilterToKitPreset } from "@/lib/tag-presets";
+import {
+    buildTagCategoryPrototypes,
+    tagsInCategory,
+} from "@/lib/tag-category-nearness";
 import { eligibleImageFiles } from "@/lib/job-utils";
 import { runKitEmbeddingJob } from "@/lib/kit-embedding";
 import { reconcileShuffledIds } from "@/lib/shuffle-files";
@@ -168,6 +172,10 @@ export function useMediaDisplayPipeline({
         ordering?.kind === "relative" ? ordering.startFileId : undefined;
     const textMatchQuery =
         ordering?.kind === "textMatch" ? ordering.query : undefined;
+    const tagCategory =
+        ordering?.kind === "tagCategoryNearness" ?
+            ordering.category :
+            undefined;
 
     const baseFiles = filterWithinFiles ?? libraryFiles;
     const seedFiles = seedWithinFiles ?? filterWithinFiles ?? libraryFiles;
@@ -206,6 +214,7 @@ export function useMediaDisplayPipeline({
         (ordering?.kind === "relative" && initialLoadDone) ||
         ordering?.kind === "textMatch" ||
         ordering?.kind === "rotation" ||
+        tagCategory !== undefined ||
         nearnessActive;
 
     useEffect(() => {
@@ -509,6 +518,38 @@ export function useMediaDisplayPipeline({
         // until the user clicks Reapply.
         // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot only on apply
     }, [embeddingHydrated, nearnessEpoch, nearnessFilter]);
+
+    const frozenTagCategoryOrderIds = useMemo((): number[] => {
+        if (tagCategory === undefined || !embeddingHydrated) {
+            return [];
+        }
+        const tagState = useTagStore.getState();
+        const prototypes = buildTagCategoryPrototypes(
+            tagsInCategory(
+                tagState.tags,
+                tagCategory,
+                tagState.typeConfig.tagTypeByName,
+            ),
+            tagState.fileIdsByTag,
+            new Map(seedFiles.map((file) => [file.id, file])),
+            useEmbeddingIndexStore.getState().entries,
+        );
+        if (!prototypes.length) {
+            toast.message(
+                "No embedded photos carry tags in this category. Run Manage → Settings → Scan CLIP embeddings.",
+            );
+            return [];
+        }
+        return sortFilesByKitEmbeddingCompetitive(
+            computeVisibleFiles(),
+            prototypes,
+            [],
+            useEmbeddingIndexStore.getState().entries,
+        ).files.map((file) => file.id);
+        // nearnessEpoch is the rebuild trigger (apply / Reapply). Omit
+        // seedFiles / computeVisibleFiles so tag edits keep the frozen order.
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot only on apply
+    }, [embeddingHydrated, nearnessEpoch, tagCategory]);
 
     const [learnedNearnessOrderIds, setLearnedNearnessOrderIds] = useState<
         number[]
@@ -842,6 +883,11 @@ export function useMediaDisplayPipeline({
                         frozenNearnessOrderIds,
                     ) :
                     filteredFiles;
+            case "tagCategoryNearness":
+                return reconcileFrozenFileOrder(
+                    filteredFiles,
+                    frozenTagCategoryOrderIds,
+                );
             case "relative":
                 return reconcileFrozenFileOrder(
                     filteredFiles,
@@ -946,6 +992,7 @@ export function useMediaDisplayPipeline({
         filteredFiles,
         frozenNearnessOrderIds,
         frozenRelativeOrderIds,
+        frozenTagCategoryOrderIds,
         frozenTextMatchOrderIds,
         nearnessActive,
         ordering,
