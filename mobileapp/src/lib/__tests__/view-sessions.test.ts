@@ -18,7 +18,7 @@ import {
 } from "@/lib/view-sessions";
 
 describe("view-sessions", () => {
-    it("sums focus time per file across sessions, most-focused first", () => {
+    it("sums focus time and views per file, sorted by either stat", () => {
         const sessions: ViewSession[] = [
             {
                 id: "a",
@@ -38,9 +38,13 @@ describe("view-sessions", () => {
             },
         ];
         expect(totalFocusByFile(sessions)).toEqual([
-            { fileId: 1, focusMs: 600 },
-            { fileId: 2, focusMs: 500 },
+            { fileId: 1, focusMs: 600, focusCount: 2 },
+            { fileId: 2, focusMs: 500, focusCount: 2 },
         ]);
+        sessions[1]!.views.push({ fileId: 2, openedAt: 1200, closedAt: 1210 });
+        expect(
+            totalFocusByFile(sessions, "count").map((total) => total.fileId),
+        ).toEqual([2, 1]);
     });
 
     it("appends views and skips consecutive same file", () => {

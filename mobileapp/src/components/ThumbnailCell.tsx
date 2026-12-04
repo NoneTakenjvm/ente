@@ -46,6 +46,8 @@ interface ThumbnailCellProps {
     observeStoreSelection?: boolean;
     /** Quick-crop tool: draw this file's draft crop box over the tile. */
     cropMode?: boolean;
+    /** Short stat chip drawn at the bottom-left (e.g. focus time). */
+    caption?: string;
 }
 
 /** Skip re-render when the same file is shown with the same chrome. */
@@ -70,6 +72,7 @@ const thumbnailCellPropsAreEqual = (
     prev.previewRotationDegrees === next.previewRotationDegrees &&
     prev.observeStoreSelection === next.observeStoreSelection &&
     prev.cropMode === next.cropMode &&
+    prev.caption === next.caption &&
     (Boolean(prev.observeStoreSelection) || prev.isSelected === next.isSelected);
 
 export const ThumbnailCell = memo(function ThumbnailCell({
@@ -88,6 +91,7 @@ export const ThumbnailCell = memo(function ThumbnailCell({
     previewRotationDegrees,
     observeStoreSelection = false,
     cropMode = false,
+    caption,
 }: ThumbnailCellProps): JSX.Element {
     const cellWidth = width ?? size ?? 0;
     const cellHeight = height ?? size ?? 0;
@@ -271,6 +275,14 @@ export const ThumbnailCell = memo(function ThumbnailCell({
                     aria-hidden
                 >
                     {formatFileSize(sizeBytes)}
+                </span>
+            ) : null}
+            {caption ? (
+                <span
+                    className="pointer-events-none absolute bottom-1 left-1 z-10 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/60 px-1 py-0.5 text-[10px] leading-none text-white"
+                    aria-hidden
+                >
+                    {caption}
                 </span>
             ) : null}
             {tapSelects && showSelected ? <SelectedTileOverlay /> : null}

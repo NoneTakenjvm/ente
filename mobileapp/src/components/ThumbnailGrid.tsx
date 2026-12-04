@@ -101,6 +101,10 @@ interface ThumbnailGridProps {
     previewRotationById?: Record<number, 90 | 180 | 270>;
     /** Date section headers; when set, the grid uses the masonry layout. */
     sections?: readonly GridSection[];
+    /** Per-file stat chips, e.g. Recents focus totals. */
+    captionById?: ReadonlyMap<number, string>;
+    /** Always use square grid tiles, ignoring the saved Fit setting. */
+    forceGridTiles?: boolean;
 }
 
 /** Per-cell behaviour and chrome shared by the row grid and the masonry grid. */
@@ -109,6 +113,7 @@ interface CellChrome {
     selection?: ThumbnailGridSelection;
     showFileSize?: boolean;
     previewRotationById?: Record<number, 90 | 180 | 270>;
+    captionById?: ReadonlyMap<number, string>;
 }
 
 interface RowData {
@@ -119,7 +124,13 @@ interface RowData {
 
 const cellChromeProps = (
     file: EnteFile,
-    { onOpenFile, selection, showFileSize, previewRotationById }: CellChrome,
+    {
+        onOpenFile,
+        selection,
+        showFileSize,
+        previewRotationById,
+        captionById,
+    }: CellChrome,
 ) => ({
     onOpen: onOpenFile,
     isSelected: selection?.selectedIds.has(file.id),
@@ -131,6 +142,7 @@ const cellChromeProps = (
     previewRotationDegrees: previewRotationById?.[file.id],
     observeStoreSelection: selection?.observeStoreSelection,
     cropMode: selection?.cropMode,
+    caption: captionById?.get(file.id),
 });
 
 const GridRow = memo(function GridRow({
@@ -552,11 +564,15 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
     showFileSize = false,
     previewRotationById,
     sections,
+    captionById,
+    forceGridTiles = false,
 }: ThumbnailGridProps): JSX.Element {
     const galleryColumns = useSettingsStore((s) => s.galleryColumns);
     const savedThumbnailMode = useSettingsStore((s) => s.galleryThumbnailMode);
     // Crop needs whole photos; the saved setting is never written.
-    const thumbnailMode = selection?.cropMode ? "fit" : savedThumbnailMode;
+    const thumbnailMode = selection?.cropMode ?
+        "fit" :
+        forceGridTiles ? "grid" : savedThumbnailMode;
     const fitTiles = thumbnailMode === "fit";
     const hasSections = (sections?.length ?? 0) > 0;
     // Date sections need headers, so they always go through the masonry renderer.
@@ -589,8 +605,14 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
     );
 
     const chrome: CellChrome = useMemo(
-        () => ({ onOpenFile, selection, showFileSize, previewRotationById }),
-        [onOpenFile, previewRotationById, selection, showFileSize],
+        () => ({
+            onOpenFile,
+            selection,
+            showFileSize,
+            previewRotationById,
+            captionById,
+        }),
+        [captionById, onOpenFile, previewRotationById, selection, showFileSize],
     );
 
     const viewOrderKey = useMemo(() => {

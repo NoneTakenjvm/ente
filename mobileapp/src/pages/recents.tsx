@@ -13,6 +13,7 @@ import { SessionViewThumb } from "@/components/recents/SessionViewThumb";
 import { ThumbnailGrid } from "@/components/ThumbnailGrid";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
     Empty,
     EmptyDescription,
@@ -26,6 +27,7 @@ import {
     formatSessionLore,
     formatSessionName,
     totalFocusByFile,
+    type FocusSort,
     type ViewSession,
 } from "@/lib/view-sessions";
 import type { EnteFile } from "ente-media/file";
@@ -54,6 +56,7 @@ export default function RecentsPage(): JSX.Element {
     const [activeSessionId, setActiveSessionId] = useState<string | undefined>();
     const [viewerIndex, setViewerIndex] = useState<number | undefined>();
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    const [focusSort, setFocusSort] = useState<FocusSort>("time");
 
     const filesById = useMemo((): Map<number, EnteFile> => {
         const map = new Map<number, EnteFile>();
@@ -69,10 +72,24 @@ export default function RecentsPage(): JSX.Element {
         [activeSessionId, sessions],
     );
 
-    const focusTotals = useMemo(() => totalFocusByFile(sessions), [sessions]);
+    const focusTotals = useMemo(
+        () => totalFocusByFile(sessions, focusSort),
+        [focusSort, sessions],
+    );
+
+    const focusCaptionById = useMemo(
+        (): Map<number, string> =>
+            new Map(
+                focusTotals.map(({ fileId, focusMs, focusCount }) => [
+                    fileId,
+                    `${formatSessionDuration(focusMs)} · ${focusCount}×`,
+                ]),
+            ),
+        [focusTotals],
+    );
 
     /**
-     * Live files ranked by total focus time. Rendered in the virtualized
+     * Live files ranked by {@link focusSort}. Rendered in the virtualized
      * {@link ThumbnailGrid}: this can span the whole viewing history, so only
      * visible thumbnails may load.
      */
@@ -230,7 +247,7 @@ export default function RecentsPage(): JSX.Element {
                     <div className="flex flex-col gap-3 px-4 py-4">
                         <SessionListCard
                             name="Most focused"
-                            lore={`Sorted by total time viewed · ${formatSessionDuration(totalFocusMs)}`}
+                            lore={`Sorted by time or times viewed · ${formatSessionDuration(totalFocusMs)}`}
                             viewCount={focusTotals.length}
                             coverFile={focusCover}
                             onOpen={handleOpenFocus}
@@ -257,10 +274,30 @@ export default function RecentsPage(): JSX.Element {
                     </div>
                 )
             ) : mode === "focus" ? (
-                <div className="flex min-h-0 flex-1 flex-col px-2 pt-2">
+                <div className="flex min-h-0 flex-1 flex-col gap-2 px-2 pt-2">
+                    <ToggleGroup
+                        variant="outline"
+                        value={[focusSort]}
+                        onValueChange={(next) => {
+                            const value = Array.isArray(next) ? next[0] : next;
+                            if (value === "time" || value === "count") {
+                                setFocusSort(value);
+                            }
+                        }}
+                        className="w-full shrink-0"
+                    >
+                        <ToggleGroupItem value="time" className="flex-1">
+                            Time focused
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="count" className="flex-1">
+                            Times focused
+                        </ToggleGroupItem>
+                    </ToggleGroup>
                     <ThumbnailGrid
                         files={focusFiles}
                         onOpenFile={handleOpenFocusFile}
+                        captionById={focusCaptionById}
+                        forceGridTiles
                     />
                 </div>
             ) : activeSession ? (

@@ -43,11 +43,16 @@ interface CloudViewSession extends ViewSession {
     lastViewedFileId: number;
 }
 
-/** Summed focus time for one file across sessions. */
+/** Summed focus stats for one file across sessions. */
 export interface FileFocusTotal {
     fileId: number;
     focusMs: number;
+    /** Number of separate views (consecutive re-opens count once). */
+    focusCount: number;
 }
+
+/** Rank by total focus time or by how many times the file was focused. */
+export type FocusSort = "time" | "count";
 
 /** Tombstone so a delete wins over a stale remote session copy. */
 export interface ViewSessionTombstone {
@@ -271,27 +276,30 @@ export const formatSessionLore = (session: ViewSession): string => {
 };
 
 /**
- * Total full-view focus time per file across all sessions, most-focused first.
+ * Total full-view focus time and view count per file across all sessions,
+ * highest first by `sortBy` (ties broken by the other stat).
  *
  * Sums each view's `closedAt - openedAt`. Consecutive re-views of the same
- * file only bump the session's endTime, so they add no focus time here.
+ * file only bump the session's endTime, so they add no time or count here.
  */
 export const totalFocusByFile = (
     sessions: readonly ViewSession[],
+    sortBy: FocusSort = "time",
 ): FileFocusTotal[] => {
-    const focusMsByFileId = new Map<number, number>();
+    const totalsByFileId = new Map<number, FileFocusTotal>();
     for (const session of sessions) {
         for (const view of session.views) {
-            focusMsByFileId.set(
-                view.fileId,
-                (focusMsByFileId.get(view.fileId) ?? 0) +
-                    Math.max(0, view.closedAt - view.openedAt),
-            );
+            const total = totalsByFileId.get(view.fileId) ??
+                { fileId: view.fileId, focusMs: 0, focusCount: 0 };
+            total.focusMs += Math.max(0, view.closedAt - view.openedAt);
+            total.focusCount += 1;
+            totalsByFileId.set(view.fileId, total);
         }
     }
-    return [...focusMsByFileId]
-        .map(([fileId, focusMs]) => ({ fileId, focusMs }))
-        .sort((a, b) => b.focusMs - a.focusMs);
+    return [...totalsByFileId.values()].sort((a, b) =>
+        sortBy === "time" ?
+            b.focusMs - a.focusMs || b.focusCount - a.focusCount :
+            b.focusCount - a.focusCount || b.focusMs - a.focusMs);
 };
 
 /**
