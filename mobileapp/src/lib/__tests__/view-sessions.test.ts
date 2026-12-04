@@ -12,11 +12,37 @@ import {
     recomputeSessionEndTime,
     sessionSpanMs,
     shouldResumeSession,
+    totalFocusByFile,
     VIEW_SESSION_RESUME_MS,
     type ViewSession,
 } from "@/lib/view-sessions";
 
 describe("view-sessions", () => {
+    it("sums focus time per file across sessions, most-focused first", () => {
+        const sessions: ViewSession[] = [
+            {
+                id: "a",
+                startedAt: 0,
+                endTime: 900,
+                views: [
+                    { fileId: 1, openedAt: 0, closedAt: 100 },
+                    { fileId: 2, openedAt: 100, closedAt: 400 },
+                    { fileId: 1, openedAt: 400, closedAt: 900 },
+                ],
+            },
+            {
+                id: "b",
+                startedAt: 1000,
+                endTime: 1200,
+                views: [{ fileId: 2, openedAt: 1000, closedAt: 1200 }],
+            },
+        ];
+        expect(totalFocusByFile(sessions)).toEqual([
+            { fileId: 1, focusMs: 600 },
+            { fileId: 2, focusMs: 500 },
+        ]);
+    });
+
     it("appends views and skips consecutive same file", () => {
         let session = createEmptySession(1000, "s1");
         const first = beginViewOnSession(session, 10, 1100);

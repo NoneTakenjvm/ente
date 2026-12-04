@@ -21,8 +21,10 @@ import {
 import { useLibraryBootstrap } from "@/hooks/use-library-bootstrap";
 import { useLibraryLoading } from "@/hooks/use-library-loading";
 import {
+    formatSessionDuration,
     formatSessionLore,
     formatSessionName,
+    totalFocusByFile,
     type ViewSession,
 } from "@/lib/view-sessions";
 import type { EnteFile } from "ente-media/file";
@@ -36,7 +38,13 @@ const PhotoViewer = dynamic(
     { ssr: false },
 );
 
-type RecentsMode = "list" | "view";
+/** `session` shows one session in view order; `focus` ranks every viewed file. */
+type RecentsMode = "list" | "session" | "focus";
+
+interface AlbumEntry {
+    fileId: number;
+    caption?: string;
+}
 
 export default function RecentsPage(): JSX.Element {
     const email = useSessionStore((s) => s.email);
@@ -65,31 +73,43 @@ export default function RecentsPage(): JSX.Element {
         [activeSessionId, sessions],
     );
 
-    const sessionTiles = useMemo(() => {
-        if (!activeSession) {
-            return [];
+    const focusTotals = useMemo(() => totalFocusByFile(sessions), [sessions]);
+
+    const albumEntries = useMemo((): AlbumEntry[] => {
+        if (mode === "focus") {
+            return focusTotals.map(({ fileId, focusMs }) => ({
+                fileId,
+                caption: formatSessionDuration(focusMs),
+            }));
         }
+        return activeSession?.views.map(({ fileId }) => ({ fileId })) ?? [];
+    }, [activeSession, focusTotals, mode]);
+
+    const sessionTiles = useMemo(() => {
+        const tiles: {
+            key: string;
+            index: number;
+            file: EnteFile | undefined;
+            carouselIndex: number | undefined;
+            caption: string | undefined;
+        }[] = [];
         let carouselIndex = 0;
-        return activeSession.views.map((view, index) => {
-            const file = filesById.get(view.fileId) ?? getFileById(view.fileId);
-            if (!file) {
-                return {
-                    key: `${activeSession.id}-${index}`,
-                    index,
-                    file: undefined as EnteFile | undefined,
-                    carouselIndex: undefined as number | undefined,
-                };
-            }
-            const slot = carouselIndex;
-            carouselIndex += 1;
-            return {
-                key: `${activeSession.id}-${index}-${file.id}`,
+        for (const [index, entry] of albumEntries.entries()) {
+            const file =
+                filesById.get(entry.fileId) ?? getFileById(entry.fileId);
+            tiles.push({
+                key: `${mode}-${index}-${file?.id ?? "deleted"}`,
                 index,
                 file,
-                carouselIndex: slot,
-            };
-        });
-    }, [activeSession, filesById, getFileById]);
+                carouselIndex: file ? carouselIndex : undefined,
+                caption: entry.caption,
+            });
+            if (file) {
+                carouselIndex += 1;
+            }
+        }
+        return tiles;
+    }, [albumEntries, filesById, getFileById, mode]);
 
     const carouselFiles = useMemo(
         (): EnteFile[] =>
@@ -101,9 +121,15 @@ export default function RecentsPage(): JSX.Element {
 
     const handleOpenSession = (sessionId: string): void => {
         setActiveSessionId(sessionId);
-        setMode("view");
+        setMode("session");
         setViewerIndex(undefined);
         setShowDeleteConfirm(false);
+    };
+
+    const handleOpenFocus = (): void => {
+        setActiveSessionId(undefined);
+        setMode("focus");
+        setViewerIndex(undefined);
     };
 
     const handleBack = (): void => {
@@ -137,9 +163,21 @@ export default function RecentsPage(): JSX.Element {
     const title =
         mode === "list" ?
             "Recents" :
-            activeSession ?
-                formatSessionName(activeSession.startedAt) :
-                "Session";
+            mode === "focus" ?
+                "Most focused" :
+                activeSession ?
+                    formatSessionName(activeSession.startedAt) :
+                    "Session";
+
+    const focusCoverFileId = focusTotals[0]?.fileId;
+    const focusCover =
+        focusCoverFileId === undefined ?
+            undefined :
+            filesById.get(focusCoverFileId) ?? getFileById(focusCoverFileId);
+    const totalFocusMs = focusTotals.reduce(
+        (total, { focusMs }) => total + focusMs,
+        0,
+    );
 
     return (
         <AppShell
@@ -147,7 +185,7 @@ export default function RecentsPage(): JSX.Element {
             email={email}
             onBack={mode === "list" ? undefined : handleBack}
             actions={
-                mode === "view" && activeSession ? (
+                mode === "session" && activeSession ? (
                     <Button
                         type="button"
                         variant="ghost"
@@ -175,6 +213,13 @@ export default function RecentsPage(): JSX.Element {
                     </Empty>
                 ) : (
                     <div className="flex flex-col gap-3 px-4 py-4">
+                        <SessionListCard
+                            name="Most focused"
+                            lore={`Sorted by total time viewed · ${formatSessionDuration(totalFocusMs)}`}
+                            viewCount={focusTotals.length}
+                            coverFile={focusCover}
+                            onOpen={handleOpenFocus}
+                        />
                         {sessions.map((session) => {
                             const lastViewedFileId =
                                 session.views.at(-1)?.fileId;
@@ -196,7 +241,7 @@ export default function RecentsPage(): JSX.Element {
                         })}
                     </div>
                 )
-            ) : activeSession ? (
+            ) : mode === "focus" || activeSession ? (
                 <div className="grid grid-cols-3 gap-1.5 px-2 py-3 sm:grid-cols-4">
                     {sessionTiles.map((tile) => (
                         <SessionViewThumb
@@ -204,6 +249,7 @@ export default function RecentsPage(): JSX.Element {
                             file={tile.file}
                             index={tile.index}
                             carouselIndex={tile.carouselIndex}
+                            caption={tile.caption}
                             onOpen={handleOpenTile}
                         />
                     ))}

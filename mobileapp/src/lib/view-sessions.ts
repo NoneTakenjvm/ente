@@ -43,6 +43,12 @@ interface CloudViewSession extends ViewSession {
     lastViewedFileId: number;
 }
 
+/** Summed focus time for one file across sessions. */
+export interface FileFocusTotal {
+    fileId: number;
+    focusMs: number;
+}
+
 /** Tombstone so a delete wins over a stale remote session copy. */
 export interface ViewSessionTombstone {
     id: string;
@@ -262,6 +268,30 @@ export const formatSessionLore = (session: ViewSession): string => {
     const n = session.views.length;
     const images = n === 1 ? "1 image" : `${n} images`;
     return `${images} · ${formatSessionDuration(sessionSpanMs(session))}`;
+};
+
+/**
+ * Total full-view focus time per file across all sessions, most-focused first.
+ *
+ * Sums each view's `closedAt - openedAt`. Consecutive re-views of the same
+ * file only bump the session's endTime, so they add no focus time here.
+ */
+export const totalFocusByFile = (
+    sessions: readonly ViewSession[],
+): FileFocusTotal[] => {
+    const focusMsByFileId = new Map<number, number>();
+    for (const session of sessions) {
+        for (const view of session.views) {
+            focusMsByFileId.set(
+                view.fileId,
+                (focusMsByFileId.get(view.fileId) ?? 0) +
+                    Math.max(0, view.closedAt - view.openedAt),
+            );
+        }
+    }
+    return [...focusMsByFileId]
+        .map(([fileId, focusMs]) => ({ fileId, focusMs }))
+        .sort((a, b) => b.focusMs - a.focusMs);
 };
 
 /**
