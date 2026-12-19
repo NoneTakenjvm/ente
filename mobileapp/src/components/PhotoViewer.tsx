@@ -206,11 +206,14 @@ export const PhotoViewer = memo(function PhotoViewer({
         const vector = s.entries.get(file.id);
         return vector?.length === KIT_EMBEDDING_DIMS;
     });
+    const embeddingsLoaded = useEmbeddingIndexStore((s) => s.isHydrated);
     const showSetRelative =
-        !readOnly &&
-        file !== undefined &&
-        !isEnteVideoFile(file) &&
-        hasClipEmbedding;
+        !readOnly && file !== undefined && !isEnteVideoFile(file);
+    // Always listed for photos; explains why it is unavailable until it works.
+    const setRelativeUnavailableReason =
+        hasClipEmbedding ? undefined :
+            embeddingsLoaded ? "Not scanned" :
+                "Loading…";
     const zoomEnabled = isZoomableKind(mediaKind);
 
     const viewerFileId = file?.id;
@@ -792,6 +795,7 @@ export const PhotoViewer = memo(function PhotoViewer({
                 albumCoverFileId={albumCoverFileId}
                 onSetAlbumCover={onSetAlbumCover}
                 showSetRelative={showSetRelative}
+                setRelativeUnavailableReason={setRelativeUnavailableReason}
                 relativeStartFileId={relativeStartFileId}
                 tags={displayTags}
                 impliedTags={impliedTags}

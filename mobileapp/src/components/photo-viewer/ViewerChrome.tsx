@@ -58,6 +58,8 @@ interface ViewerChromeProps {
     /** Shown when set; hidden when the viewer has no album-cover action. */
     onSetAlbumCover: ((fileId: number) => void) | undefined;
     showSetRelative: boolean;
+    /** Shown beside a disabled "Set Relative" (index loading, photo not scanned). */
+    setRelativeUnavailableReason: string | undefined;
     relativeStartFileId: number | undefined;
     tags: string[];
     /** Tags added by tag rules; shown after {@link tags}, not editable. */
@@ -105,6 +107,7 @@ export function ViewerChrome({
     albumCoverFileId,
     onSetAlbumCover,
     showSetRelative,
+    setRelativeUnavailableReason,
     relativeStartFileId,
     tags,
     impliedTags,
@@ -276,10 +279,17 @@ export function ViewerChrome({
                             <DropdownMenuContent align="end" className="w-52">
                                 <DropdownMenuGroup>
                                     {showSetRelative ? (
-                                        <DropdownMenuItem onClick={onSetRelative}>
+                                        <DropdownMenuItem
+                                            disabled={setRelativeUnavailableReason !== undefined}
+                                            onClick={onSetRelative}
+                                        >
                                             <Sparkles data-icon="inline-start" />
                                             Set Relative
-                                            {file.id === relativeStartFileId ? (
+                                            {setRelativeUnavailableReason ? (
+                                                <span className="ml-auto text-xs text-muted-foreground">
+                                                    {setRelativeUnavailableReason}
+                                                </span>
+                                            ) : file.id === relativeStartFileId ? (
                                                 <Check className="ml-auto" />
                                             ) : null}
                                         </DropdownMenuItem>
