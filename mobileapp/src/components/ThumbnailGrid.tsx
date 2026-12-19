@@ -762,9 +762,12 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
         if (focusIndex < 0) {
             return;
         }
-        const owner = sections?.findLast(
-            (section) => section.start <= focusIndex,
-        );
+        let owner: GridSection | undefined;
+        for (const section of sections ?? []) {
+            if (section.start <= focusIndex) {
+                owner = section;
+            }
+        }
         if (!owner || !collapsedLabels.has(owner.label)) {
             return;
         }
