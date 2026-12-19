@@ -26,7 +26,7 @@ export default function App({ Component, pageProps }: AppProps) {
                 <link rel="manifest" href="/manifest.webmanifest" />
                 <link rel="apple-touch-icon" href="/icons/icon-192.png" />
             </Head>
-            <div className="dark h-full overflow-y-auto overscroll-contain">
+            <div className="dark min-h-dvh">
                 <DisablePagePinchZoom />
                 <SessionProvider>
                     <Component {...pageProps} />

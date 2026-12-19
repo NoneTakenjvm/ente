@@ -34,6 +34,7 @@ import { UploadPanel } from "@/components/UploadPanel";
 import { UploadProgressBar } from "@/components/UploadProgressBar";
 import { useUploadJobStore } from "@/stores/ui-store";
 import { useRequireSession } from "@/hooks/use-require-session";
+import { useVisualViewportHeight } from "@/hooks/use-visual-viewport-height";
 
 interface AppShellProps {
     title: string;
@@ -77,6 +78,7 @@ export function AppShell({
     const mountUploadPanel =
         uploadPanelOpen || uploadStatus === "running";
     const hideBottomNav = useSelectionStore((s) => s.mode !== "none");
+    const viewportHeight = useVisualViewportHeight();
     const { ready, authenticated } = useRequireSession();
 
     // Optimistic tab: keep pending highlight until pathname catches up.
@@ -96,9 +98,14 @@ export function AppShell({
     return (
         // [Note: bottom nav] Do not use position:fixed for the tab bar. On iOS
         // standalone PWAs, fixed bottom:0 often sits above the true screen
-        // bottom until a later navigation/reflow. Fill the fixed-position body
-        // (see globals.css) and pin the nav as a normal flex child instead.
-        <div className="flex h-full flex-col overflow-hidden bg-background">
+        // bottom until a later navigation/reflow. Keep the shell exactly one
+        // visual-viewport tall and pin the nav as a normal flex child instead.
+        <div
+            className="flex flex-col overflow-hidden bg-background"
+            style={{
+                height: viewportHeight > 0 ? viewportHeight : "100dvh",
+            }}
+        >
             <header className="z-40 shrink-0 border-b border-border bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-backdrop-filter:bg-background/80">
                 <UploadProgressBar />
                 <div className="flex items-center gap-2 px-4 py-3">

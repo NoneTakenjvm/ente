@@ -253,7 +253,7 @@ function SizedGrid({
             itemKey={itemKey}
             overscanCount={2}
             onScroll={onScroll}
-            style={{ paddingBottom: footerInsetPx, touchAction: "pan-y" }}
+            style={{ paddingBottom: footerInsetPx, touchAction: "pan-y", overscrollBehavior: "contain" }}
         >
             {GridRow}
         </FixedSizeList>
@@ -475,7 +475,7 @@ function SizedMasonryGrid({
             <div
                 ref={scrollerRef}
                 className="overflow-y-auto"
-                style={{ width, height, overflowAnchor: "none", touchAction: "pan-y" }}
+                style={{ width, height, overflowAnchor: "none", touchAction: "pan-y", overscrollBehavior: "contain" }}
                 onScroll={handleScroll}
             >
                 <div
