@@ -118,16 +118,32 @@ const fetchEncryptedBytes = (
         },
     );
 
+/**
+ * Query param that changes whenever a file's bytes are replaced in place.
+ *
+ * [Note: Cache-busting in-place file updates]
+ *
+ * A rotate keeps the file id but uploads new ciphertext, so the download URL
+ * stays the same and the browser HTTP cache can answer with the previous
+ * ciphertext, which then fails to decrypt with the new header. The decryption
+ * header is fresh for every encryption, so keying the URL on it makes the old
+ * cache entry unreachable. The Ente workers and museum ignore unknown params.
+ */
+const contentVersionParam = (decryptionHeader: string): string =>
+    `v=${encodeURIComponent(decryptionHeader)}`;
+
 const thumbnailUrl = (
     http: HttpClient,
     session: CoreSession,
-    fileId: number,
+    file: EnteFile,
+    decryptionHeader: string,
 ): string => {
     const origin = http.apiOrigin();
+    const version = contentVersionParam(decryptionHeader);
     if (isProductionEnteOrigin(origin)) {
-        return `https://thumbnails.ente.com/?fileID=${fileId}`;
+        return `https://thumbnails.ente.com/?fileID=${file.id}&${version}`;
     }
-    return `${origin}/files/preview/${fileId}?token=${encodeURIComponent(requireAuth(session).authToken)}`;
+    return `${origin}/files/preview/${file.id}?token=${encodeURIComponent(requireAuth(session).authToken)}&${version}`;
 };
 
 /**
@@ -144,7 +160,7 @@ export const fetchEncryptedThumbnail = async (
 
     const encryptedData = await fetchEncryptedBytes(
         http,
-        thumbnailUrl(http, session, file.id),
+        thumbnailUrl(http, session, file, file.thumbnail.decryptionHeader),
         4,
     );
 
@@ -196,9 +212,10 @@ export const fetchEncryptedFile = async (
     }
 
     const origin = http.apiOrigin();
+    const version = contentVersionParam(file.file.decryptionHeader);
     const url = isProductionEnteOrigin(origin) ?
-        `https://files.ente.com/?fileID=${file.id}` :
-        `${origin}/files/download/${file.id}?token=${encodeURIComponent(requireAuth(session).authToken)}`;
+        `https://files.ente.com/?fileID=${file.id}&${version}` :
+        `${origin}/files/download/${file.id}?token=${encodeURIComponent(requireAuth(session).authToken)}&${version}`;
     const encryptedData = await fetchEncryptedBytes(
         http,
         url,

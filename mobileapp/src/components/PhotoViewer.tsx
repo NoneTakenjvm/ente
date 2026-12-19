@@ -6,6 +6,7 @@ import {
     memo,
     type JSX,
 } from "react";
+import { useRouter } from "next/router";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
     MediaEditorOverlay,
@@ -27,6 +28,7 @@ import { useViewerGestures } from "@/hooks/use-viewer-gestures";
 import { useViewerTagDraft } from "@/hooks/use-viewer-tag-draft";
 import { blobFromUint8Array } from "@/lib/bytes-blob";
 import { hasEditHistory } from "@/lib/edit-history";
+import { prepareExportFile, saveToPhotos } from "@/lib/export-media";
 import { errorMessage } from "@/lib/format";
 import { KIT_EMBEDDING_DIMS } from "@/lib/kit-embedding";
 import {
@@ -63,7 +65,8 @@ interface PhotoViewerProps {
     initialIndex?: number;
     /** Start file, read on mount only. */
     initialFileId?: number;
-    onClose: () => void;
+    /** Receives the id of the file last shown, or `undefined` when the gallery should not follow it. */
+    onClose: (lastFileId: number | undefined) => void;
     albumCoverFileId?: number;
     onSetAlbumCover?: (fileId: number) => void;
     /** Hide mutation chrome (tags, crop, delete, favourite, …). */
@@ -72,6 +75,33 @@ interface PhotoViewerProps {
 
 /** History-state marker so Safari edge-back can be absorbed while the viewer is open. */
 const VIEWER_HISTORY_STATE = { entePhotoViewer: true } as const;
+
+/** Actions in the "More actions" menu that ask for confirmation first. */
+type MenuAction = "setRelative" | "showInGallery" | "saveToPhotos";
+
+const MENU_CONFIRMATIONS: Record<
+    MenuAction,
+    { title: string; description: string; confirmLabel: string }
+> = {
+    setRelative: {
+        title: "Set Relative to this photo?",
+        description:
+            "The gallery is re-sorted by how close each photo is to this one.",
+        confirmLabel: "Set Relative",
+    },
+    showInGallery: {
+        title: "Show in gallery?",
+        description:
+            "The gallery switches to upload-time order and scrolls to this photo.",
+        confirmLabel: "Show in gallery",
+    },
+    saveToPhotos: {
+        title: "Save to Photos?",
+        description:
+            "The original file opens in your share sheet; choose Save Image or Save Video.",
+        confirmLabel: "Save to Photos",
+    },
+};
 
 export const PhotoViewer = memo(function PhotoViewer({
     files,
@@ -97,6 +127,11 @@ export const PhotoViewer = memo(function PhotoViewer({
     /** File whose playback scrubber is being dragged; resets itself when the slide changes. */
     const [scrubbingFileId, setScrubbingFileId] = useState<number | undefined>();
     const [slideshowPlaying, setSlideshowPlaying] = useState<boolean>(false);
+    const [menuAction, setMenuAction] = useState<MenuAction | undefined>();
+    /** Original bytes of the file being saved; undefined while still preparing. */
+    const [exportFile, setExportFile] = useState<File | undefined>();
+    const menuOpen = menuAction !== undefined;
+    const router = useRouter();
 
     const viewportRef = useRef<HTMLDivElement>(null);
     const trackRef = useRef<HTMLDivElement>(null);
@@ -117,6 +152,22 @@ export const PhotoViewer = memo(function PhotoViewer({
             viewerActiveRef.current = false;
         };
     }, []);
+
+    const closeViewer = useCallback((): void => {
+        onClose(sessionFilesRef.current[currentIndexRef.current]?.id);
+    }, [onClose]);
+
+    // "Set Relative" needs embeddings, which are otherwise only loaded for CLIP sorts.
+    useEffect((): void => {
+        if (!readOnly) {
+            useEmbeddingIndexStore
+                .getState()
+                .ensureHydrated()
+                .catch(() => {
+                    console.warn("Could not load the embedding index");
+                });
+        }
+    }, [readOnly]);
 
     // Absorb Safari / browser edge-back while the viewer is open (stay put).
     useEffect((): (() => void) => {
@@ -145,6 +196,9 @@ export const PhotoViewer = memo(function PhotoViewer({
         return ordering?.kind === "relative" ? ordering.startFileId : undefined;
     });
     const setRelativeStartFileId = useUIStore((s) => s.setRelativeStartFileId);
+    const setOrdering = useUIStore((s) => s.setOrdering);
+    const requestGridFocus = useUIStore((s) => s.requestGridFocus);
+    const patchSettings = useSettingsStore((s) => s.patchSettings);
     const hasClipEmbedding = useEmbeddingIndexStore((s) => {
         if (!file) {
             return false;
@@ -226,14 +280,16 @@ export const PhotoViewer = memo(function PhotoViewer({
         chromePaused:
             cropMode ||
             showDeleteConfirm ||
+            menuOpen ||
             tagDraft.showTagPicker ||
             scrubbingFileId === file?.id,
         keysBlocked:
             cropMode ||
             tagDraft.showTagPicker ||
             showDeleteConfirm ||
-            showRevertConfirm,
-        onClose,
+            showRevertConfirm ||
+            menuOpen,
+        onClose: closeViewer,
         viewportRef,
         activeImageRef,
         activeVideoRef,
@@ -258,7 +314,8 @@ export const PhotoViewer = memo(function PhotoViewer({
             cropMode ||
             tagDraft.showTagPicker ||
             showDeleteConfirm ||
-            showRevertConfirm,
+            showRevertConfirm ||
+            menuOpen,
         fileId: file?.id,
         mediaSettled:
             activeSlideMedia?.status === "ready" ||
@@ -445,6 +502,74 @@ export const PhotoViewer = memo(function PhotoViewer({
             });
     };
 
+    // Decrypt the original bytes as soon as the save dialog opens, so the
+    // confirm click can call the share sheet within the user gesture.
+    const exportSource = menuAction === "saveToPhotos" ? file : undefined;
+    useEffect((): (() => void) | void => {
+        if (!exportSource) {
+            return;
+        }
+        // Closing the dialog stops the download and drops the decrypted copy.
+        const controller = new AbortController();
+        prepareExportFile(exportSource, controller.signal)
+            .then((prepared) => {
+                if (!controller.signal.aborted) {
+                    setExportFile(prepared);
+                }
+            })
+            .catch((error: unknown) => {
+                if (!controller.signal.aborted) {
+                    setMenuAction(undefined);
+                    toast.error(errorMessage(error, "Could not prepare file"));
+                }
+            });
+        return (): void => {
+            controller.abort();
+            setExportFile(undefined);
+        };
+    }, [exportSource]);
+
+    const openMenuAction = (action: MenuAction): void => {
+        clearPointers();
+        setMenuAction(action);
+    };
+
+    const handleConfirmMenuAction = async (): Promise<void> => {
+        if (!file || !menuAction) {
+            return;
+        }
+        const fileId = file.id;
+        setMenuAction(undefined);
+        if (menuAction === "saveToPhotos") {
+            if (exportFile) {
+                saveToPhotos(exportFile).catch((error: unknown) => {
+                    toast.error(errorMessage(error, "Could not save to Photos"));
+                });
+            }
+            return;
+        }
+        if (menuAction === "setRelative") {
+            setRelativeStartFileId(fileId);
+            onClose(undefined);
+            return;
+        }
+        setOrdering(undefined);
+        patchSettings({ gallerySortBy: "uploaded" });
+        if (router.pathname === "/gallery") {
+            requestGridFocus(fileId, true);
+            onClose(undefined);
+            return;
+        }
+        // The viewer unmounts with the old page; closing it first would race
+        // its history cleanup against the navigation.
+        try {
+            await router.push("/gallery");
+            requestGridFocus(fileId, true);
+        } catch (error: unknown) {
+            toast.error(errorMessage(error, "Could not open the gallery"));
+        }
+    };
+
     const handleConfirmDelete = (): void => {
         if (!file) {
             return;
@@ -478,7 +603,7 @@ export const PhotoViewer = memo(function PhotoViewer({
                 );
                 const neighbor = remaining[nextIndex];
                 if (!neighbor) {
-                    onClose();
+                    onClose(undefined);
                     return;
                 }
                 setSessionFiles(remaining);
@@ -499,6 +624,9 @@ export const PhotoViewer = memo(function PhotoViewer({
     }
 
     const chromeShown = gestures.chromeVisible && !cropMode;
+    // Falls back to a fixed entry so the dialog keeps its text while closing.
+    const menuConfirmation = MENU_CONFIRMATIONS[menuAction ?? "saveToPhotos"];
+    const preparingExport = menuAction === "saveToPhotos" && !exportFile;
 
     const renderSlide = (offset: -1 | 0 | 1): JSX.Element => {
         const slideIndex = currentIndex + offset;
@@ -674,16 +802,15 @@ export const PhotoViewer = memo(function PhotoViewer({
                     favorite: favoriteError,
                     delete: deleteError,
                 }}
-                onClose={onClose}
+                onClose={closeViewer}
                 onPrev={gestures.goPrev}
                 onNext={gestures.goNext}
                 onToggleSlideshow={() => {
                     setSlideshowPlaying((playing) => !playing);
                 }}
-                onSetRelative={() => {
-                    setRelativeStartFileId(file.id);
-                    onClose();
-                }}
+                onSetRelative={() => openMenuAction("setRelative")}
+                onShowInGallery={() => openMenuAction("showInGallery")}
+                onSaveToPhotos={() => openMenuAction("saveToPhotos")}
                 onToggleFavorite={handleToggleFavorite}
                 onToggleArchive={handleToggleArchive}
                 onRevert={() => setShowRevertConfirm(true)}
@@ -727,6 +854,16 @@ export const PhotoViewer = memo(function PhotoViewer({
                     onSaved={handleEditSaved}
                 />
             ) : null}
+            <ConfirmDialog
+                open={menuOpen}
+                {...menuConfirmation}
+                confirmLabel={
+                    preparingExport ? "Preparing…" : menuConfirmation.confirmLabel
+                }
+                confirmDisabled={preparingExport}
+                onCancel={() => setMenuAction(undefined)}
+                onConfirm={() => void handleConfirmMenuAction()}
+            />
             {!readOnly ? (
                 <ConfirmDialog
                     open={showDeleteConfirm}

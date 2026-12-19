@@ -63,6 +63,7 @@ import {
     EmptyTitle,
 } from "@/components/ui/empty";
 import { Images } from "lucide-react";
+import { toast } from "sonner";
 import { ThumbnailCell } from "./ThumbnailCell";
 
 export interface ThumbnailGridSelection {
@@ -105,6 +106,8 @@ interface ThumbnailGridProps {
     captionById?: ReadonlyMap<number, string>;
     /** Always use square grid tiles, ignoring the saved Fit setting. */
     forceGridTiles?: boolean;
+    /** Scroll to files named by `gridFocusRequest` (main gallery and albums only). */
+    followFocusRequests?: boolean;
 }
 
 /** Per-cell behaviour and chrome shared by the row grid and the masonry grid. */
@@ -191,6 +194,8 @@ interface SizedGridProps {
     footerInsetPx: number;
     listRef: RefObject<FixedSizeList<RowData> | null>;
     scrollControllerRef: RefObject<MarqueeScrollController | null>;
+    /** File to bring into view, while a focus request is pending. */
+    focusFileId: number | undefined;
 }
 
 function SizedGrid({
@@ -202,6 +207,7 @@ function SizedGrid({
     footerInsetPx,
     listRef,
     scrollControllerRef,
+    focusFileId,
 }: SizedGridProps): JSX.Element {
     const layout: ThumbnailGridLayout = useMemo(
         () => computeThumbnailGridLayout(width, columns),
@@ -222,6 +228,17 @@ function SizedGrid({
         listRef,
         scrollControllerRef,
     );
+
+    // Re-runs as files reorder, so the row follows the file while it settles.
+    useEffect(() => {
+        const index = files.findIndex((file) => file.id === focusFileId);
+        if (index >= 0) {
+            listRef.current?.scrollToItem(
+                Math.floor(index / layout.columns),
+                "smart",
+            );
+        }
+    }, [files, focusFileId, layout.columns, listRef]);
 
     return (
         <FixedSizeList
@@ -261,9 +278,14 @@ interface SizedMasonryGridProps {
     onToggleSection: (label: string) => void;
     onSetAllCollapsed: (collapsed: boolean) => void;
     squareTiles: boolean;
+    /** File to bring into view, while a focus request is pending. */
+    focusFileId: number | undefined;
 }
 
 const MASONRY_OVERSCAN_PX = 480;
+
+/** How long `files` must stay unchanged before a focus request is settled. */
+const FOCUS_SETTLE_MS = 800;
 
 function SizedMasonryGrid({
     files,
@@ -280,6 +302,7 @@ function SizedMasonryGrid({
     onToggleSection,
     onSetAllCollapsed,
     squareTiles,
+    focusFileId,
 }: SizedMasonryGridProps): JSX.Element {
     const [scrollTop, setScrollTop] = useState<number>(0);
     /** Header label to scroll to once the layout it belongs to has rendered. */
@@ -345,6 +368,32 @@ function SizedMasonryGrid({
         setScrollTop(node.scrollTop);
         setJumpTargetLabel(undefined);
     }, [jumpTargetLabel, placedLayout]);
+
+    // Scroll a focused file into view only when it is not fully visible; runs
+    // on every layout change so it follows the file while the order settles.
+    useEffect(() => {
+        const node = scrollerRef.current;
+        if (focusFileId === undefined || !node) {
+            return;
+        }
+        const item = placedLayout.items.find(
+            (candidate) => candidate.fileId === focusFileId,
+        );
+        if (
+            !item ||
+            (item.y >= node.scrollTop &&
+                item.y + item.height <= node.scrollTop + height)
+        ) {
+            return;
+        }
+        const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+        noteGalleryScrollActivity();
+        node.scrollTop = Math.min(
+            Math.max(0, item.y - (height - item.height) / 2),
+            maxScroll,
+        );
+        setScrollTop(node.scrollTop);
+    }, [focusFileId, height, placedLayout]);
 
     // "Set Relative" re-ranks the whole gallery: start at the closest images.
     const relativeAnchorEpoch = useUIStore((s) => s.relativeAnchorEpoch);
@@ -566,6 +615,7 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
     sections,
     captionById,
     forceGridTiles = false,
+    followFocusRequests = false,
 }: ThumbnailGridProps): JSX.Element {
     const galleryColumns = useSettingsStore((s) => s.galleryColumns);
     const savedThumbnailMode = useSettingsStore((s) => s.galleryThumbnailMode);
@@ -696,6 +746,56 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
         footerInsetPx,
     });
 
+    const focusRequest = useUIStore((s) =>
+        followFocusRequests ? s.gridFocusRequest : undefined);
+    const clearGridFocusRequest = useUIStore((s) => s.clearGridFocusRequest);
+    const focusIndex = useMemo(
+        () =>
+            focusRequest ?
+                files.findIndex((file) => file.id === focusRequest.fileId) :
+                -1,
+        [files, focusRequest],
+    );
+
+    // A focused file inside a collapsed date section needs the section open.
+    useEffect(() => {
+        if (focusIndex < 0) {
+            return;
+        }
+        const owner = sections?.findLast(
+            (section) => section.start <= focusIndex,
+        );
+        if (!owner || !collapsedLabels.has(owner.label)) {
+            return;
+        }
+        const label = owner.label;
+        const frame = requestAnimationFrame(() => {
+            toggleSection(label);
+        });
+        return (): void => {
+            cancelAnimationFrame(frame);
+        };
+    }, [collapsedLabels, focusIndex, sections, toggleSection]);
+
+    // Files recompute asynchronously after a sort change, so the request stays
+    // alive until `files` has been stable for a moment. If the file never
+    // shows up, it is hidden by the active filter.
+    useEffect(() => {
+        if (!focusRequest || files.length === 0) {
+            return;
+        }
+        const timer = window.setTimeout(() => {
+            if (focusIndex < 0 && focusRequest.announceMissing) {
+                toast.message("That photo is hidden by the current filter.");
+            }
+            clearGridFocusRequest();
+        }, FOCUS_SETTLE_MS);
+        return (): void => {
+            window.clearTimeout(timer);
+        };
+    }, [clearGridFocusRequest, files, focusIndex, focusRequest]);
+    const focusFileId = focusIndex >= 0 ? focusRequest?.fileId : undefined;
+
     if (files.length === 0) {
         return (
             <Empty className="flex-1 border-0">
@@ -746,6 +846,7 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
                             onToggleSection={toggleSection}
                             onSetAllCollapsed={setAllSectionsCollapsed}
                             squareTiles={!fitTiles}
+                            focusFileId={focusFileId}
                         />
                     ) : (
                         <SizedGrid
@@ -757,6 +858,7 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
                             footerInsetPx={footerInsetPx}
                             listRef={listRef}
                             scrollControllerRef={scrollControllerRef}
+                            focusFileId={focusFileId}
                         />
                     )}
             </AutoSizer>

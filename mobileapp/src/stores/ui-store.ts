@@ -49,6 +49,11 @@ export type GalleryOrdering =
     { kind: "tagCategoryNearness"; category: string } |
     { kind: "shuffled"; seed: number; fileIds: number[] };
 
+interface GridFocusRequest {
+    fileId: number;
+    announceMissing: boolean;
+}
+
 interface UploadJobState {
     status: BackgroundJobStatus;
     progress: { current: number; total: number };
@@ -106,11 +111,19 @@ interface UIState {
     /** Re-fill target W×H from the current live device viewport. */
     resetViewportTargetToDevice: () => void;
     /**
-     * Crop editor "Lock aspect ratio" (session-only). Default on; survives
+     * Crop editor "Lock aspect ratio" (session-only). Default off; survives
      * lock/unlock in this tab until the PWA process is discarded.
      */
     cropLockAspect: boolean;
     setCropLockAspect: (locked: boolean) => void;
+    /**
+     * Ask grids that follow focus requests to scroll this file into view
+     * (viewer close, "Show in gallery"). `announceMissing` shows a toast when
+     * the file never appears in the grid. Cleared by the grid once handled.
+     */
+    gridFocusRequest: GridFocusRequest | undefined;
+    requestGridFocus: (fileId: number, announceMissing?: boolean) => void;
+    clearGridFocusRequest: () => void;
     /** Rank the gallery against this file; starts a closest relative sort if none is active. */
     setRelativeStartFileId: (fileId: number) => void;
     /** Bumped on every "Set Relative" so the gallery can jump to the top. */
@@ -170,9 +183,16 @@ export const useUIStore = create<UIState>((set) => {
                 viewportTargetHeight: size.height,
             });
         },
-        cropLockAspect: true,
+        cropLockAspect: false,
         setCropLockAspect: (locked: boolean): void => {
             set({ cropLockAspect: locked });
+        },
+        gridFocusRequest: undefined,
+        requestGridFocus: (fileId: number, announceMissing = false): void => {
+            set({ gridFocusRequest: { fileId, announceMissing } });
+        },
+        clearGridFocusRequest: (): void => {
+            set({ gridFocusRequest: undefined });
         },
         relativeAnchorEpoch: 0,
         setRelativeStartFileId: (fileId: number): void => {

@@ -2,14 +2,18 @@ import type { JSX, RefObject } from "react";
 import {
     Archive,
     ArchiveRestore,
+    Check,
     ChevronLeft,
     ChevronRight,
     Crop,
+    Download,
     Heart,
     Image,
+    Images,
     MoreVertical,
     Pause,
     Play,
+    Sparkles,
     Tag,
     Trash2,
     Undo2,
@@ -66,6 +70,8 @@ interface ViewerChromeProps {
     onNext: () => void;
     onToggleSlideshow: () => void;
     onSetRelative: () => void;
+    onShowInGallery: () => void;
+    onSaveToPhotos: () => void;
     onToggleFavorite: () => void;
     onToggleArchive: () => void;
     onRevert: () => void;
@@ -110,6 +116,8 @@ export function ViewerChrome({
     onNext,
     onToggleSlideshow,
     onSetRelative,
+    onShowInGallery,
+    onSaveToPhotos,
     onToggleFavorite,
     onToggleArchive,
     onRevert,
@@ -144,22 +152,6 @@ export function ViewerChrome({
                     <span className="min-w-0 flex-1 truncate text-center text-xs text-muted-foreground">
                         {currentIndex + 1} / {fileCount}
                     </span>
-                    {showSetRelative ? (
-                        <Button
-                            type="button"
-                            variant={
-                                file.id === relativeStartFileId ?
-                                    "secondary" :
-                                    "outline"
-                            }
-                            size="sm"
-                            className="h-8 shrink-0 px-2 text-xs"
-                            onClick={onSetRelative}
-                            aria-pressed={file.id === relativeStartFileId}
-                        >
-                            Set Relative
-                        </Button>
-                    ) : null}
                     <div className="flex items-center gap-1">
                         <Button
                             type="button"
@@ -268,22 +260,39 @@ export function ViewerChrome({
                                 <Trash2 />
                             </Button>
                         ) : null}
-                        {!readOnly ? (
-                            <DropdownMenu>
-                                <DropdownMenuTrigger
-                                    render={
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon-sm"
-                                            aria-label="More actions"
-                                        />
-                                    }
-                                >
-                                    <MoreVertical />
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-44">
-                                    <DropdownMenuGroup>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger
+                                render={
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        aria-label="More actions"
+                                    />
+                                }
+                            >
+                                <MoreVertical />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-52">
+                                <DropdownMenuGroup>
+                                    {showSetRelative ? (
+                                        <DropdownMenuItem onClick={onSetRelative}>
+                                            <Sparkles data-icon="inline-start" />
+                                            Set Relative
+                                            {file.id === relativeStartFileId ? (
+                                                <Check className="ml-auto" />
+                                            ) : null}
+                                        </DropdownMenuItem>
+                                    ) : null}
+                                    <DropdownMenuItem onClick={onShowInGallery}>
+                                        <Images data-icon="inline-start" />
+                                        Show in gallery
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={onSaveToPhotos}>
+                                        <Download data-icon="inline-start" />
+                                        Save to Photos
+                                    </DropdownMenuItem>
+                                    {!readOnly ? (
                                         <DropdownMenuItem
                                             disabled={archiveBusy}
                                             onClick={onToggleArchive}
@@ -293,10 +302,10 @@ export function ViewerChrome({
                                                 <Archive data-icon="inline-start" />}
                                             {isArchived ? "Unarchive" : "Archive"}
                                         </DropdownMenuItem>
-                                    </DropdownMenuGroup>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
-                        ) : null}
+                                    ) : null}
+                                </DropdownMenuGroup>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     </div>
                 </div>
             </div>

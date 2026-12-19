@@ -17,6 +17,7 @@ import { useRotationSuggestions } from "@/hooks/use-rotation-suggestions";
 import { SELECTION_FOOTER_INSET_PX } from "@/lib/selection";
 import type { GridSection } from "@/lib/date-sections";
 import { useSelectionStore } from "@/stores/selection-store";
+import { useUIStore } from "@/stores/ui-store";
 import type { EnteFile } from "ente-media/file";
 
 const PhotoViewer = dynamic(
@@ -87,9 +88,16 @@ export function FilteredMediaView({
         setViewer({ fileId: file.id, files });
     }, [files]);
 
-    const handleCloseViewer = useCallback((): void => {
-        setViewer(undefined);
-    }, []);
+    const requestGridFocus = useUIStore((s) => s.requestGridFocus);
+    const handleCloseViewer = useCallback(
+        (lastFileId: number | undefined): void => {
+            setViewer(undefined);
+            if (lastFileId !== undefined) {
+                requestGridFocus(lastFileId);
+            }
+        },
+        [requestGridFocus],
+    );
 
     if (loading && files.length === 0) {
         return <PageLoader message={loadingMessage} />;
@@ -102,6 +110,7 @@ export function FilteredMediaView({
                 onOpenFile={toolActive ? undefined : handleOpenFile}
                 selection={gridSelection}
                 sections={sections}
+                followFocusRequests
                 footerInsetPx={footerInsetPx}
                 previewRotationById={
                     mode === "rotate" ? pendingRotations : undefined
