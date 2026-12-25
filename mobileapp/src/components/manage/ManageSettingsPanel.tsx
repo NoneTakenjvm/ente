@@ -18,6 +18,7 @@ import {
     CLIP_EMBEDDING_BATCH_SIZE_OPTIONS,
     clampClipEmbeddingBatchSize,
     clampGalleryColumns,
+    JOB_BATCH_SIZE_OPTIONS,
     MAX_GALLERY_COLUMNS,
     MIN_GALLERY_COLUMNS,
     SLIDESHOW_SECONDS_OPTIONS,
@@ -29,7 +30,7 @@ import {
     runKitEmbeddingJob,
     stripVideoEmbeddings,
 } from "@/lib/kit-embedding";
-import { eligibleImageFiles } from "@/lib/job-utils";
+import { countIndexedFiles, eligibleImageFiles } from "@/lib/job-utils";
 import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useQualityIndexStore } from "@/stores/quality-index-store";
@@ -40,7 +41,8 @@ import {
     runThumbnailAnalysisJob,
 } from "@/lib/similarity-job";
 import { usePhashIndexStore } from "@/stores/phash-index-store";
-import { errorMessage } from "@/lib/format";
+import type { EnteFile } from "ente-media/file";
+import { errorMessage, plural } from "@/lib/format";
 
 const columnOptions: number[] = Array.from(
     { length: MAX_GALLERY_COLUMNS - MIN_GALLERY_COLUMNS + 1 },
@@ -48,6 +50,8 @@ const columnOptions: number[] = Array.from(
 );
 
 const slideshowSecondsOptions: number[] = [...SLIDESHOW_SECONDS_OPTIONS];
+
+const jobBatchSizeOptions: number[] = [...JOB_BATCH_SIZE_OPTIONS];
 
 const clipBatchSizeOptions: number[] = [
     CLIP_EMBEDDING_BATCH_SIZE_AUTO,
@@ -62,6 +66,23 @@ const parseToggleInteger = (next: unknown): number | undefined => {
     }
     const parsed = Number.parseInt(raw, 10);
     return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+/** Toast for a scan that ran to the end, naming the files it could not read. */
+const toastScanFinished = (
+    label: string,
+    files: readonly EnteFile[],
+    entries: ReadonlyMap<number, unknown>,
+): void => {
+    const done = countIndexedFiles(files, entries);
+    const missed = files.length - done;
+    if (missed > 0) {
+        toast.warning(
+            `${label} finished — ${plural(missed, "image")} could not be scanned`,
+        );
+        return;
+    }
+    toast.success(`${label} complete — ${plural(done, "image")}`);
 };
 
 const videoSwitches = [
@@ -81,6 +102,7 @@ export function ManageSettingsPanel(): JSX.Element {
     const clipEmbeddingBatchSize = useSettingsStore(
         (s) => s.clipEmbeddingBatchSize,
     );
+    const jobBatchSize = useSettingsStore((s) => s.jobBatchSize);
     const patchSettings = useSettingsStore((s) => s.patchSettings);
     const [forceResyncing, setForceResyncing] = useState(false);
     const clipJob = useJob();
@@ -108,13 +130,20 @@ export function ManageSettingsPanel(): JSX.Element {
     const hydratePhash = usePhashIndexStore((s) => s.ensureHydrated);
     const setPhashEntries = usePhashIndexStore((s) => s.setEntries);
 
-    const clipCandidateCount = useMemo(
-        () => eligibleImageFiles(allFiles, userId).length,
+    const scanCandidates = useMemo(
+        () => eligibleImageFiles(allFiles, userId),
         [allFiles, userId],
     );
-    const clipIndexedCount = embeddingEntries.size;
-    const qualityCandidateCount = clipCandidateCount;
-    const qualityIndexedCount = qualityEntries.size;
+    const clipCandidateCount = scanCandidates.length;
+    const clipIndexedCount = useMemo(
+        () => countIndexedFiles(scanCandidates, embeddingEntries),
+        [embeddingEntries, scanCandidates],
+    );
+    const qualityCandidateCount = scanCandidates.length;
+    const qualityIndexedCount = useMemo(
+        () => countIndexedFiles(scanCandidates, qualityEntries),
+        [qualityEntries, scanCandidates],
+    );
 
     useEffect(() => {
         if (embeddingHydrated) {
@@ -158,8 +187,7 @@ export function ManageSettingsPanel(): JSX.Element {
         if (existing !== embeddingEntries) {
             setEmbeddingEntries(existing);
         }
-        const candidates = eligibleImageFiles(allFiles, userId);
-        if (candidates.every((file) => existing.has(file.id))) {
+        if (scanCandidates.every((file) => existing.has(file.id))) {
             toast.message("CLIP scan already complete");
             return;
         }
@@ -228,9 +256,7 @@ export function ManageSettingsPanel(): JSX.Element {
                 onFinish: (entries, aborted) => {
                     setEmbeddingEntries(entries);
                     if (!aborted) {
-                        toast.success(
-                            `CLIP scan complete — ${entries.size} embeddings`,
-                        );
+                        toastScanFinished("CLIP scan", scanCandidates, entries);
                     }
                 },
                 onError: (error) => {
@@ -269,8 +295,10 @@ export function ManageSettingsPanel(): JSX.Element {
                     setQualityEntries(result.qualityEntries);
                     setPhashEntries(result.phashEntries);
                     if (!aborted) {
-                        toast.success(
-                            `Image quality scan complete — ${result.qualityEntries.size} scored`,
+                        toastScanFinished(
+                            "Image quality scan",
+                            scanCandidates,
+                            result.qualityEntries,
                         );
                     }
                 },
@@ -376,6 +404,28 @@ export function ManageSettingsPanel(): JSX.Element {
                             optionLabel={(seconds) => `${seconds}s`}
                             onChange={(seconds) => {
                                 patchSettings({ slideshowSeconds: seconds });
+                            }}
+                        />
+                    </FieldGroup>
+                </CardContent>
+            </Card>
+
+            <Card>
+                <CardHeader>
+                    <CardTitle>Jobs</CardTitle>
+                    <CardDescription>
+                        How much media each batch of a job shows. A batch
+                        already in progress keeps its size.
+                    </CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <FieldGroup>
+                        <NumberToggleField
+                            label="Batch size"
+                            value={jobBatchSize}
+                            options={jobBatchSizeOptions}
+                            onChange={(size) => {
+                                patchSettings({ jobBatchSize: size });
                             }}
                         />
                     </FieldGroup>

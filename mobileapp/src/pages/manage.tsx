@@ -16,6 +16,7 @@ import { ManageSimilarPanel } from "@/components/manage/ManageSimilarPanel";
 import { ManageTrashPanel } from "@/components/manage/ManageTrashPanel";
 import { ManageUsagePanel } from "@/components/manage/ManageUsagePanel";
 import { ManageAutoCropPanel } from "@/components/manage/ManageAutoCropPanel";
+import { ManageJobsPanel } from "@/components/manage/ManageJobsPanel";
 import { ManageSettingsPanel } from "@/components/manage/ManageSettingsPanel";
 import { ManageTagsPanel } from "@/components/manage/ManageTagsPanel";
 import { ManageTagHelperPanel } from "@/components/manage/ManageTagHelperPanel";
@@ -92,6 +93,14 @@ export default function ManagePage(): JSX.Element {
 
             {section === "tools" ? (
                 <ManageToolsHub onSelect={handleSelectSection} />
+            ) : null}
+
+            {section === "jobs" ? (
+                showFullPageLoader ? (
+                    <PageLoader message="Loading your library…" />
+                ) : (
+                    <ManageJobsPanel />
+                )
             ) : null}
 
             {section === "tags" ? <ManageTagsPanel /> : null}

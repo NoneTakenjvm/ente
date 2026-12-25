@@ -1,8 +1,10 @@
 import { useCallback, useState, type JSX, type ReactNode } from "react";
+import { useRouter } from "next/router";
 import {
     Check,
     Crop,
     ListFilter,
+    ListTodo,
     RotateCw,
     Stamp,
     Wrench,
@@ -22,12 +24,15 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { ScopeCounts } from "@/hooks/use-scope-counts";
+import { useMediaJobs } from "@/hooks/use-media-jobs";
 import { useTagFilterBinding } from "@/hooks/use-tag-filter-binding";
 import { confirmDiscardPendingCrops } from "@/lib/crop-draft";
 import { confirmDiscardPendingRotations } from "@/lib/rotate-draft";
+import { confirmDiscardToolDrafts } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { stampTagsFromNearnessFilter } from "@/lib/tag-presets";
 import { isTagFilterActive } from "@/lib/tag-filter";
+import { useMediaJobStore } from "@/stores/media-job-store";
 import { useSelectionStore } from "@/stores/selection-store";
 import type { TagFilterTarget } from "@/stores/tag-store";
 import { useTagSpeedStore } from "@/stores/tag-speed-store";
@@ -35,7 +40,8 @@ import { useUIStore } from "@/stores/ui-store";
 
 type GalleryToolsMenuProps = {
     filterTarget?: TagFilterTarget;
-    counts: ScopeCounts;
+    /** Scope counts for the query builder; omit to leave the query builder out. */
+    counts?: ScopeCounts;
 };
 
 interface Tool {
@@ -58,7 +64,7 @@ export function GalleryToolsMenu({
     filterTarget = "gallery",
 }: GalleryToolsMenuProps): JSX.Element {
     const { filter, actions } = useTagFilterBinding(filterTarget);
-    const hasQueryContent = isTagFilterActive(filter);
+    const hasQueryContent = counts !== undefined && isTagFilterActive(filter);
     const selectionMode = useSelectionStore((s) => s.mode);
     const setMode = useSelectionStore((s) => s.setMode);
     const setStampTags = useSelectionStore((s) => s.setStampTags);
@@ -191,9 +197,10 @@ export function GalleryToolsMenu({
         },
     ];
 
-    const queryEditor = (
+    const queryEditor = counts ? (
         <TagQueryEditor filter={filter} actions={actions} counts={counts} />
-    );
+    ) : null;
+    const showJobs = filterTarget === "gallery";
 
     return (
         <>
@@ -233,27 +240,46 @@ export function GalleryToolsMenu({
                     <DropdownMenuContent align="end" className="min-w-48">
                         <DropdownMenuGroup>
                             <DropdownMenuLabel>Tools</DropdownMenuLabel>
-                            <DropdownMenuSub>
-                                <DropdownMenuSubTrigger
-                                    className={cn(
-                                        hasQueryContent && "font-medium",
-                                    )}
-                                >
-                                    <ListFilter />
-                                    Query builder
-                                </DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent
-                                    className="flex max-h-[min(80dvh,28rem)] w-[min(100vw-2rem,24rem)] flex-col overflow-x-hidden overflow-y-auto overscroll-contain p-2"
-                                    side="bottom"
-                                    align="end"
-                                >
-                                    <DropdownMenuLabel className="shrink-0 px-0">
+                            {queryEditor ? (
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger
+                                        className={cn(
+                                            hasQueryContent && "font-medium",
+                                        )}
+                                    >
+                                        <ListFilter />
                                         Query builder
-                                    </DropdownMenuLabel>
-                                    {queryEditor}
-                                </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                            <DropdownMenuSeparator />
+                                    </DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent
+                                        className="flex max-h-[min(80dvh,28rem)] w-[min(100vw-2rem,24rem)] flex-col overflow-x-hidden overflow-y-auto overscroll-contain p-2"
+                                        side="bottom"
+                                        align="end"
+                                    >
+                                        <DropdownMenuLabel className="shrink-0 px-0">
+                                            Query builder
+                                        </DropdownMenuLabel>
+                                        {queryEditor}
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                            ) : null}
+                            {showJobs ? (
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger>
+                                        <ListTodo />
+                                        Jobs
+                                    </DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent
+                                        className="max-h-[min(80dvh,28rem)] w-64 overflow-y-auto overscroll-contain"
+                                        side="bottom"
+                                        align="end"
+                                    >
+                                        <JobMenuItems />
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                            ) : null}
+                            {queryEditor || showJobs ? (
+                                <DropdownMenuSeparator />
+                            ) : null}
                             {tools.map((tool) => (
                                 <DropdownMenuItem
                                     key={tool.label}
@@ -274,33 +300,58 @@ export function GalleryToolsMenu({
             </div>
 
             <div className="hidden items-center gap-1 md:flex">
-                <DropdownMenu>
-                    <DropdownMenuTrigger
-                        render={
-                            <Button
-                                type="button"
-                                variant={
-                                    hasQueryContent ? "secondary" : "outline"
-                                }
-                                size="icon-sm"
-                                aria-label="Edit tag query"
-                            >
-                                <ListFilter />
-                            </Button>
-                        }
-                    />
-                    <DropdownMenuContent
-                        align="start"
-                        className="flex max-h-[min(80dvh,28rem)] w-[min(100vw-2rem,24rem)] flex-col overflow-x-hidden overflow-y-auto overscroll-contain p-2"
-                    >
-                        <DropdownMenuGroup className="flex min-h-0 flex-1 flex-col gap-3">
-                            <DropdownMenuLabel className="shrink-0 px-0">
-                                Query builder
-                            </DropdownMenuLabel>
-                            {queryEditor}
-                        </DropdownMenuGroup>
-                    </DropdownMenuContent>
-                </DropdownMenu>
+                {queryEditor ? (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger
+                            render={
+                                <Button
+                                    type="button"
+                                    variant={
+                                        hasQueryContent ? "secondary" : "outline"
+                                    }
+                                    size="icon-sm"
+                                    aria-label="Edit tag query"
+                                >
+                                    <ListFilter />
+                                </Button>
+                            }
+                        />
+                        <DropdownMenuContent
+                            align="start"
+                            className="flex max-h-[min(80dvh,28rem)] w-[min(100vw-2rem,24rem)] flex-col overflow-x-hidden overflow-y-auto overscroll-contain p-2"
+                        >
+                            <DropdownMenuGroup className="flex min-h-0 flex-1 flex-col gap-3">
+                                <DropdownMenuLabel className="shrink-0 px-0">
+                                    Query builder
+                                </DropdownMenuLabel>
+                                {queryEditor}
+                            </DropdownMenuGroup>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                ) : null}
+                {showJobs ? (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger
+                            render={
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon-sm"
+                                    aria-label="Jobs"
+                                    title="Jobs — tag your library in batches"
+                                >
+                                    <ListTodo />
+                                </Button>
+                            }
+                        />
+                        <DropdownMenuContent
+                            align="end"
+                            className="max-h-[min(80dvh,28rem)] w-64 overflow-y-auto overscroll-contain"
+                        >
+                            <JobMenuItems />
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                ) : null}
                 {tools.map((tool) => (
                     <Button
                         key={tool.label}
@@ -321,5 +372,42 @@ export function GalleryToolsMenu({
                 ))}
             </div>
         </>
+    );
+}
+
+/** One item per job, which opens it in the gallery, then a link to manage them. */
+function JobMenuItems(): JSX.Element {
+    const router = useRouter();
+    const jobs = useMediaJobs();
+    const activeJobId = useMediaJobStore((s) => s.activeJobId);
+    const openJob = useMediaJobStore((s) => s.openJob);
+
+    return (
+        <DropdownMenuGroup>
+            <DropdownMenuLabel>Jobs</DropdownMenuLabel>
+            {jobs.map((job) => (
+                <DropdownMenuItem
+                    key={job.id}
+                    onClick={() => {
+                        if (job.id !== activeJobId && confirmDiscardToolDrafts()) {
+                            openJob(job.id);
+                        }
+                    }}
+                >
+                    <span className="min-w-0 flex-1 truncate">{job.name}</span>
+                    {job.id === activeJobId ? <Check /> : null}
+                </DropdownMenuItem>
+            ))}
+            {jobs.length > 0 ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuItem
+                onClick={() => {
+                    if (confirmDiscardToolDrafts()) {
+                        void router.push("/manage?section=jobs");
+                    }
+                }}
+            >
+                {jobs.length > 0 ? "Manage jobs…" : "Create a job…"}
+            </DropdownMenuItem>
+        </DropdownMenuGroup>
     );
 }

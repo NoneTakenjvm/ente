@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EnteFile } from "ente-media/file";
 import { FileType } from "ente-media/file-type";
 import {
+    countIndexedFiles,
     eligibleImageFiles,
     jobPercent,
     progressReporter,
@@ -57,6 +58,16 @@ describe("eligibleImageFiles", () => {
         expect(eligibleImageFiles(files, userId).map((file) => file.id)).toEqual(
             [1],
         );
+    });
+});
+
+describe("countIndexedFiles", () => {
+    it("ignores entries for files that are gone or archived", () => {
+        const files = [imageFile(1), imageFile(2), imageFile(3, true)];
+        const entries = new Map([[1, 0], [3, 0], [98, 0], [99, 0]]);
+        expect(
+            countIndexedFiles(eligibleImageFiles(files, userId), entries),
+        ).toBe(1);
     });
 });
 

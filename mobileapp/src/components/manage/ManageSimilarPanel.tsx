@@ -15,7 +15,7 @@ import { Slider } from "@/components/ui/slider";
 import { SimilarScopeControls } from "@/components/manage/SimilarScopeControls";
 import { useJob } from "@/hooks/use-job";
 import { errorMessage } from "@/lib/format";
-import { eligibleImageFiles, jobPercent } from "@/lib/job-utils";
+import { countIndexedFiles, eligibleImageFiles, jobPercent } from "@/lib/job-utils";
 import { packEmbeddings } from "@/lib/relative-sort";
 import {
     defaultSimilarityThreshold,
@@ -253,11 +253,15 @@ export function ManageSimilarPanel({
         [similarGroups, favoriteFileIds, qualityById],
     );
 
-    const eligibleCount = useMemo(
-        () => eligibleImageFiles(allFiles, userId).length,
+    const eligibleFiles = useMemo(
+        () => eligibleImageFiles(allFiles, userId),
         [allFiles, userId],
     );
-    const phashIndexedCount = phashEntries.size;
+    const eligibleCount = eligibleFiles.length;
+    const phashIndexedCount = useMemo(
+        () => countIndexedFiles(eligibleFiles, phashEntries),
+        [eligibleFiles, phashEntries],
+    );
     const clipCount = candidateFiles.length;
 
     const handleStartPhashJob = (): void => {

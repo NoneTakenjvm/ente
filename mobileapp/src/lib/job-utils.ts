@@ -26,6 +26,15 @@ export const eligibleImageFiles = (
             !isFileArchivedLocally(file),
     );
 
+/**
+ * How many of `files` have an entry in a scan index. The index's own size is
+ * not a usable count: it keeps entries for deleted, replaced and archived files.
+ */
+export const countIndexedFiles = (
+    files: readonly EnteFile[],
+    entries: ReadonlyMap<number, unknown>,
+): number => files.filter((file) => entries.has(file.id)).length;
+
 /** Run `worker` over `items` with at most `limit` calls in flight. */
 export const runWithConcurrency = async <T>(
     items: readonly T[],

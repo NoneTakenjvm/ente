@@ -16,6 +16,10 @@ export const MAX_GALLERY_COLUMNS = 8;
 const DEFAULT_SLIDESHOW_SECONDS = 5;
 export const SLIDESHOW_SECONDS_OPTIONS = [3, 5, 8, 10, 15, 30] as const;
 
+/** Files shown at a time while working through a job. */
+const DEFAULT_JOB_BATCH_SIZE = 20;
+export const JOB_BATCH_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
+
 /**
  * CLIP ORT batch size. {@link CLIP_EMBEDDING_BATCH_SIZE_AUTO} uses device
  * defaults (WebGPU 2 mobile / 6 desktop; WASM 1 / 2). Explicit picks are from
@@ -40,6 +44,8 @@ export interface PersistedAppSettings {
     clipEmbeddingBatchSize: number;
     /** Seconds per photo in the viewer slideshow (videos play to the end). */
     slideshowSeconds: number;
+    /** Files per batch in a job, one of {@link JOB_BATCH_SIZE_OPTIONS}. */
+    jobBatchSize: number;
 }
 
 /**
@@ -100,6 +106,7 @@ export const defaultAppSettings = (): PersistedAppSettings => ({
     gallerySortBy: "uploaded",
     clipEmbeddingBatchSize: CLIP_EMBEDDING_BATCH_SIZE_AUTO,
     slideshowSeconds: DEFAULT_SLIDESHOW_SECONDS,
+    jobBatchSize: DEFAULT_JOB_BATCH_SIZE,
 });
 
 export const mergeAppSettings = (

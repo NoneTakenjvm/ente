@@ -1,12 +1,20 @@
 import type { ThumbnailGridSelection } from "@/components/ThumbnailGrid";
 import { getEnteCore } from "@/core";
 import { canCrop } from "@/lib/crop";
-import { defaultNormalizedCrop, type PendingCrop } from "@/lib/crop-draft";
+import {
+    confirmDiscardPendingCrops,
+    defaultNormalizedCrop,
+    type PendingCrop,
+} from "@/lib/crop-draft";
 import { fileAspectRatio } from "@/lib/file-aspect-ratio";
+import { confirmDiscardPendingRotations } from "@/lib/rotate-draft";
 import { bulkAddTags } from "@/lib/tag-bulk-actions";
 import { viewportTargetAspectRatio } from "@/lib/viewport-fit";
 import { isBatchApplying } from "@/stores/batch-apply-store";
-import type { SelectionMode } from "@/stores/selection-store";
+import {
+    useSelectionStore,
+    type SelectionMode,
+} from "@/stores/selection-store";
 import { useUIStore } from "@/stores/ui-store";
 import type { EnteFile } from "ente-media/file";
 import { toast } from "sonner";
@@ -22,6 +30,15 @@ const EMPTY_SELECTED_IDS: ReadonlySet<number> = new Set();
 
 /** Shown when a draft targets a photo whose last batch edit is still applying. */
 export const APPLYING_MESSAGE = "Still applying the last edit to this photo";
+
+/** Ask before losing rotate or crop drafts; true when there are none or the user agrees. */
+export const confirmDiscardToolDrafts = (): boolean => {
+    const { pendingRotations, pendingCrops } = useSelectionStore.getState();
+    return (
+        confirmDiscardPendingRotations(pendingRotations) &&
+        confirmDiscardPendingCrops(pendingCrops)
+    );
+};
 
 interface BuildMediaGridSelectionArgs {
     mode: SelectionMode;

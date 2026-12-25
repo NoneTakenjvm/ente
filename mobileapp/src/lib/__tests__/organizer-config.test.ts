@@ -8,6 +8,8 @@ import {
     ORGANIZER_ROLE,
     ORGANIZER_ROLE_KEY,
 } from "@/lib/organizer-config";
+import { createMediaJob } from "@/lib/media-jobs";
+import { emptyTagFilter } from "@/lib/tag-filter";
 import { DEFAULT_TAG_TYPE } from "@/lib/tag-types";
 import { ItemVisibility } from "ente-media/file-metadata";
 
@@ -96,6 +98,16 @@ describe("mergeOrganizerAppConfig", () => {
         );
         const ids = merged.viewSessions?.sessions.map((s) => s.id).sort();
         expect(ids).toEqual(["local", "remote"]);
+    });
+
+    it("merges a mediaJobs patch into the other jobs", () => {
+        const first = createMediaJob("First", emptyTagFilter());
+        const second = createMediaJob("Second", emptyTagFilter());
+        const merged = mergeOrganizerAppConfig(
+            { version: 1, updatedAt: 1, mediaJobs: { first } },
+            { mediaJobs: { second } },
+        );
+        expect(merged.mediaJobs).toEqual({ first, second });
     });
 });
 

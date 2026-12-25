@@ -1,5 +1,6 @@
 import { getEnteCore } from "@/core";
 import { isOrganizerConfigBootstrapped } from "@/core/organizer-config";
+import { mergeMediaJobRecords } from "@/lib/media-jobs";
 import type { OrganizerAppConfig } from "@/lib/organizer-config";
 import { mergeCloudViewSessions } from "@/lib/view-sessions";
 import { wait } from "ente-utils/promise";
@@ -11,7 +12,8 @@ let flushChain: Promise<void> = Promise.resolve();
 
 /**
  * Coalesce queued patches. `viewSessions` uses LWW merge so two rapid Recents
- * updates in one debounce window do not drop sessions.
+ * updates in one debounce window do not drop sessions. `mediaJobs` patches hold
+ * only the changed jobs, so they are merged too.
  */
 const mergePending = (
     current: Partial<OrganizerAppConfig>,
@@ -25,6 +27,12 @@ const mergePending = (
         merged.viewSessions = mergeCloudViewSessions(
             current.viewSessions,
             patch.viewSessions,
+        );
+    }
+    if (patch.mediaJobs !== undefined) {
+        merged.mediaJobs = mergeMediaJobRecords(
+            current.mediaJobs,
+            patch.mediaJobs,
         );
     }
     return merged;

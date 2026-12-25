@@ -1,5 +1,5 @@
 import {
-    queryAlbumFilter,
+    hydrateTagFilter,
     serializeTagFilter,
     type PersistedTagFilterNode,
     type QueryAlbum,
@@ -25,8 +25,9 @@ const persistedNodeUsesTags = (
 };
 
 /**
- * Apply a tag tree rewrite to a saved album's query. Albums whose query does
- * not reference any of {@link tagNames} are returned unchanged.
+ * Apply a tag tree rewrite to the saved query of an album or a media job.
+ * Those whose query does not reference any of {@link tagNames} are returned
+ * unchanged.
  *
  * [Note: album queries hold no node ids] The query is hydrated, rewritten, and
  * serialized again, so the persisted shape stays the same.
@@ -34,15 +35,15 @@ const persistedNodeUsesTags = (
  * @param rewriteRoot rewrites the hydrated filter root, e.g. with
  * `renameTagInTree` or `removeTagFromTree`.
  */
-export const rewriteQueryAlbumTags = (
-    album: QueryAlbum,
+export const rewriteQueryAlbumTags = <T extends Pick<QueryAlbum, "query">>(
+    album: T,
     tagNames: ReadonlySet<string>,
     rewriteRoot: (root: TagFilterGroup) => TagFilterGroup,
-): QueryAlbum => {
+): T => {
     if (!persistedNodeUsesTags(album.query.root, tagNames)) {
         return album;
     }
-    const filter = queryAlbumFilter(album);
+    const filter = hydrateTagFilter(album.query);
     return {
         ...album,
         query: serializeTagFilter({

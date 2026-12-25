@@ -50,6 +50,7 @@ import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useFavoritesStore } from "@/stores/favorites-store";
 import { isBatchApplying } from "@/stores/batch-apply-store";
 import { useLibraryStore } from "@/stores/library-store";
+import { useMediaJobStore } from "@/stores/media-job-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useTagStore } from "@/stores/tag-store";
 import { useUIStore } from "@/stores/ui-store";
@@ -198,6 +199,7 @@ export const PhotoViewer = memo(function PhotoViewer({
     const setRelativeStartFileId = useUIStore((s) => s.setRelativeStartFileId);
     const setOrdering = useUIStore((s) => s.setOrdering);
     const requestGridFocus = useUIStore((s) => s.requestGridFocus);
+    const closeJob = useMediaJobStore((s) => s.closeJob);
     const patchSettings = useSettingsStore((s) => s.patchSettings);
     const hasClipEmbedding = useEmbeddingIndexStore((s) => {
         if (!file) {
@@ -553,9 +555,14 @@ export const PhotoViewer = memo(function PhotoViewer({
         }
         if (menuAction === "setRelative") {
             setRelativeStartFileId(fileId);
+            if (router.pathname === "/gallery") {
+                closeJob();
+            }
             onClose(undefined);
             return;
         }
+        // An open job shows its batch in place of the gallery.
+        closeJob();
         setOrdering(undefined);
         patchSettings({ gallerySortBy: "uploaded" });
         if (router.pathname === "/gallery") {

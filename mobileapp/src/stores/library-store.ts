@@ -113,6 +113,7 @@ import {
     useFavoritesStore,
 } from "./favorites-store";
 import { useAlbumStore } from "./album-store";
+import { useMediaJobStore } from "./media-job-store";
 import { useSettingsStore } from "./settings-store";
 import { useTagSpeedStore } from "./tag-speed-store";
 import { useTagStore } from "./tag-store";
@@ -453,7 +454,7 @@ const applyOptimisticFileTags = (
 
 /**
  * Rewrite tags across the library: update the tag index, files, pinned/kit
- * tags and query albums locally, then queue the file writes and wait for them.
+ * tags, query albums and jobs locally, then queue the file writes and wait for them.
  * `applyToTagStore` must run after the affected files are collected, because
  * it changes the tag index they come from.
  */
@@ -484,6 +485,7 @@ const rewriteTags = (
         tagsForFile(file, mutator));
     useTagSpeedStore.getState().rewritePresetTags(sourceNames, mutator);
     useAlbumStore.getState().rewriteAlbumTags(sourceNames, rewriteTree);
+    useMediaJobStore.getState().rewriteJobTags(sourceNames, rewriteTree);
 
     return queueTagMutation(files, mutator, { wait: true, onProgress });
 };
@@ -511,6 +513,7 @@ const applyOrganizerConfig = (config: OrganizerAppConfig): void => {
     useTagStore.getState().hydrateRegisteredTags(config.registeredTags);
     useTagSpeedStore.getState().hydrateFromOrganizerConfig(config);
     useAlbumStore.getState().hydrateFromOrganizerConfig(config.queryAlbums);
+    useMediaJobStore.getState().hydrateFromOrganizerConfig(config.mediaJobs);
     useSettingsStore.getState().hydrateFromOrganizerConfig(config);
 };
 
@@ -624,6 +627,7 @@ const replaceSourceWithCompressed = async (
     await remapOutboxesAfterReplace(sourceId, uploaded.id);
     registerShuffleFileSubstitution(sourceId, uploaded.id);
     useUIStore.getState().substituteMediaShuffleFileId(sourceId, uploaded.id);
+    useMediaJobStore.getState().replaceFile(sourceId, uploaded.id);
     await removeFilesFromLibrary(set, get, [sourceId], uploaded);
     // Caught: a throw here would make the derived-replace queue retry and
     // upload a duplicate.

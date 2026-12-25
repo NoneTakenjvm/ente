@@ -6,6 +6,7 @@ import {
     Copy,
     Crop,
     ImageIcon,
+    ListTodo,
     Minimize2,
     Settings,
     Tags,
@@ -69,6 +70,12 @@ const hubCategories = [
         title: "Tools",
         description: "Tag Helper, duplicates, similar photos, compress, and auto-crop.",
         icon: Wrench,
+    },
+    {
+        id: "jobs",
+        title: "Jobs",
+        description: "Work through your library in batches without losing your place.",
+        icon: ListTodo,
     },
     {
         id: "archived",

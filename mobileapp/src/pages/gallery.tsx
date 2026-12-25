@@ -4,6 +4,7 @@ import { fileUploadSortTime } from "@/core/metadata";
 import { AppShell } from "@/components/AppShell";
 import { FilteredMediaView } from "@/components/FilteredMediaView";
 import { GallerySortToggle } from "@/components/GallerySortToggle";
+import { JobMediaView } from "@/components/JobMediaView";
 import { PageLoader } from "@/components/PageLoader";
 import { TagFilterBar } from "@/components/TagFilterBar";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useFavoritesStore } from "@/stores/favorites-store";
+import { useMediaJobStore } from "@/stores/media-job-store";
 import { useTagStore } from "@/stores/tag-store";
 import { useUIStore, useUploadJobStore } from "@/stores/ui-store";
 
@@ -34,6 +36,8 @@ export default function GalleryPage(): JSX.Element {
     const email = useSessionStore((s) => s.email);
     const libraryFileCount = useLibraryStore((s) => s.allFiles.length);
     const setUploadPanelOpen = useUploadJobStore((s) => s.setPanelOpen);
+    const activeJob = useMediaJobStore((s) =>
+        s.activeJobId === undefined ? undefined : s.records[s.activeJobId]);
     const [bodyMounted, setBodyMounted] = useState(false);
 
     useEffect(() => {
@@ -70,7 +74,11 @@ export default function GalleryPage(): JSX.Element {
             }
         >
             {bodyMounted ? (
-                <GalleryMediaBody />
+                activeJob ? (
+                    <JobMediaView key={activeJob.id} job={activeJob} />
+                ) : (
+                    <GalleryMediaBody />
+                )
             ) : (
                 <PageLoader
                     message="Preparing media…"

@@ -1,5 +1,6 @@
 import type { PersistedAppSettings } from "@/lib/app-settings";
 import { defaultAppSettings } from "@/lib/app-settings";
+import { mergeMediaJobRecords, type MediaJobRecords } from "@/lib/media-jobs";
 import type { CollectionPrivateMagicMetadataData } from "ente-media/collection";
 import {
     emptyPersistedQueryAlbums,
@@ -39,6 +40,8 @@ export interface OrganizerAppConfig {
     /** Tags pinned to the selection working-set bar. */
     pinnedTags?: string[];
     queryAlbums?: PersistedQueryAlbums;
+    /** Tagging jobs and their progress; merged per job, never replaced. */
+    mediaJobs?: MediaJobRecords;
     appSettings?: PersistedAppSettings;
     /**
      * Recently-viewed sessions (Recents). Merged LWW per session id; deletes
@@ -64,8 +67,8 @@ export const defaultOrganizerAppConfig = (): OrganizerAppConfig => ({
 /**
  * Merge a partial config update into the current document.
  *
- * `viewSessions` is LWW-merged (not replaced) so a multi-device 409 retry keeps
- * sessions from both sides.
+ * `viewSessions` and `mediaJobs` are LWW-merged per entry (not replaced) so
+ * writes from two devices keep both sides.
  */
 export const mergeOrganizerAppConfig = (
     current: OrganizerAppConfig | undefined,
@@ -82,6 +85,12 @@ export const mergeOrganizerAppConfig = (
         merged.viewSessions = mergeCloudViewSessions(
             current?.viewSessions,
             patch.viewSessions,
+        );
+    }
+    if (patch.mediaJobs !== undefined) {
+        merged.mediaJobs = mergeMediaJobRecords(
+            current?.mediaJobs,
+            patch.mediaJobs,
         );
     }
     return merged;
