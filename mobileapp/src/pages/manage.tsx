@@ -20,7 +20,10 @@ import { ManageJobsPanel } from "@/components/manage/ManageJobsPanel";
 import { ManageSettingsPanel } from "@/components/manage/ManageSettingsPanel";
 import { ManageTagsPanel } from "@/components/manage/ManageTagsPanel";
 import { ManageTagHelperPanel } from "@/components/manage/ManageTagHelperPanel";
-import { ManageMissingTagsPanel } from "@/components/manage/ManageMissingTagsPanel";
+import {
+    ManageIncorrectTagsPanel,
+    ManageMissingTagsPanel,
+} from "@/components/manage/TagCheckPanel";
 import { PageLoader } from "@/components/PageLoader";
 import { useLibraryBootstrap } from "@/hooks/use-library-bootstrap";
 import { useLibraryLoading } from "@/hooks/use-library-loading";
@@ -144,6 +147,14 @@ export default function ManagePage(): JSX.Element {
                     <PageLoader message="Loading your library…" />
                 ) : (
                     <ManageMissingTagsPanel />
+                )
+            ) : null}
+
+            {section === "incorrect-tags" ? (
+                showFullPageLoader ? (
+                    <PageLoader message="Loading your library…" />
+                ) : (
+                    <ManageIncorrectTagsPanel />
                 )
             ) : null}
 

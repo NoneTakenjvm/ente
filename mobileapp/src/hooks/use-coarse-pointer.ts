@@ -1,6 +1,4 @@
-import { useSyncExternalStore } from "react";
-
-const COARSE_POINTER_QUERY = "(pointer: coarse)";
+import { useMediaQuery } from "@/hooks/use-media-query";
 
 /**
  * Whether the primary pointing device is coarse (touch). Defaults to true
@@ -8,28 +6,4 @@ const COARSE_POINTER_QUERY = "(pointer: coarse)";
  * control on phones.
  */
 export const useCoarsePointer = (): boolean =>
-    useSyncExternalStore(
-        subscribeCoarsePointer,
-        getCoarsePointerSnapshot,
-        (): boolean => true,
-    );
-
-const getCoarsePointerSnapshot = (): boolean => {
-    if (typeof window === "undefined" || !window.matchMedia) {
-        return true;
-    }
-    return window.matchMedia(COARSE_POINTER_QUERY).matches;
-};
-
-const subscribeCoarsePointer = (
-    onStoreChange: () => void,
-): (() => void) => {
-    if (typeof window === "undefined" || !window.matchMedia) {
-        return (): void => {};
-    }
-    const mediaQuery = window.matchMedia(COARSE_POINTER_QUERY);
-    mediaQuery.addEventListener("change", onStoreChange);
-    return (): void => {
-        mediaQuery.removeEventListener("change", onStoreChange);
-    };
-};
+    useMediaQuery("(pointer: coarse)", true);

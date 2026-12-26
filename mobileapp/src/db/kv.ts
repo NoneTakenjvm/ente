@@ -145,8 +145,10 @@ interface KvValues {
     similarExemptions: string[];
     tagDetectors: PersistedTagDetectors;
     tagNameVectors: PersistedTagNameVectors;
-    /** `missingTagKey`s the user said no to. */
+    /** `tagCheckKey`s: tags the user said a photo does not need. */
     missingTagDismissals: string[];
+    /** `tagCheckKey`s: tags the user said are right. */
+    incorrectTagDismissals: string[];
     people: PersistedPeople;
     embeddingIndex: PersistedEmbeddingMeta;
     tagOutbox: PersistedTagOutboxEntry[];

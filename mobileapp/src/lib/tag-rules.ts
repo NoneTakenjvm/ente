@@ -105,6 +105,30 @@ export const applyTagRulesToIndex = (
 };
 
 /**
+ * Per tag, the files that lose it when it is removed from them: they have it
+ * themselves, and no other tag of theirs implies it.
+ */
+export const removableFileIdsByTag = (
+    explicitFileIdsByTag: ReadonlyMap<string, ReadonlySet<number>>,
+    rules: TagRules,
+): Map<string, Set<number>> => {
+    const removable = new Map(
+        [...explicitFileIdsByTag].map(([tag, fileIds]) => [
+            tag,
+            new Set(fileIds),
+        ]),
+    );
+    for (const source of rules.keys()) {
+        for (const implied of impliedTagsOf(source, rules)) {
+            for (const fileId of explicitFileIdsByTag.get(source) ?? []) {
+                removable.get(implied)?.delete(fileId);
+            }
+        }
+    }
+    return removable;
+};
+
+/**
  * Rules with `sourceNames` replaced by `targetName` (rename, merge) or
  * dropped (delete, when `targetName` is undefined), on both sides of every
  * rule. Rules that end up empty or self-referencing are removed.

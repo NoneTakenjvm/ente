@@ -9,6 +9,7 @@ import {
 import { fileAspectRatio } from "@/lib/file-aspect-ratio";
 import { confirmDiscardPendingRotations } from "@/lib/rotate-draft";
 import { bulkAddTags, bulkRemoveTags } from "@/lib/tag-bulk-actions";
+import { tagSetsEqual } from "@/lib/tag-presets";
 import { extractTags } from "@/lib/tags";
 import { viewportTargetAspectRatio } from "@/lib/viewport-fit";
 import { isBatchApplying } from "@/stores/batch-apply-store";
@@ -17,6 +18,7 @@ import {
     useSelectionStore,
     type SelectionMode,
 } from "@/stores/selection-store";
+import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useUIStore } from "@/stores/ui-store";
 import type { EnteFile } from "ente-media/file";
 import { toast } from "sonner";
@@ -40,6 +42,18 @@ export const confirmDiscardToolDrafts = (): boolean => {
         confirmDiscardPendingRotations(pendingRotations) &&
         confirmDiscardPendingCrops(pendingCrops)
     );
+};
+
+/** Turn the stamp tool on with `tags`, on the Kit tab when they form a kit. */
+export const enableStamp = (tags: string[]): void => {
+    const isKit = useTagSpeedStore
+        .getState()
+        .presets.some((preset) => tagSetsEqual(tags, preset.tags));
+    const { setStampPickMode, setStampTags, setMode } =
+        useSelectionStore.getState();
+    setStampPickMode(isKit ? "kit" : "tag");
+    setStampTags(tags);
+    setMode("stamp");
 };
 
 interface BuildMediaGridSelectionArgs {

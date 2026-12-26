@@ -20,13 +20,11 @@ import {
 import { useStampChangedIds } from "@/hooks/use-stamp-session";
 import { plural } from "@/lib/format";
 import type { MediaJob } from "@/lib/media-jobs";
-import { confirmDiscardToolDrafts } from "@/lib/selection";
-import { tagSetsEqual } from "@/lib/tag-presets";
+import { confirmDiscardToolDrafts, enableStamp } from "@/lib/selection";
 import type { EnteFile } from "ente-media/file";
 import { useMediaJobStore } from "@/stores/media-job-store";
 import { useSelectionStore } from "@/stores/selection-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useUIStore } from "@/stores/ui-store";
 
 /** Drop the active tool with its drafts; the stamp tool carries over to the next batch. */
@@ -35,18 +33,6 @@ const exitBatchTools = (): void => {
     if (mode !== "none" && mode !== "stamp") {
         setMode("none");
     }
-};
-
-/** Turn the stamp tool on with `tags`, on the Kit tab when they form a kit. */
-const enableStamp = (tags: string[]): void => {
-    const isKit = useTagSpeedStore
-        .getState()
-        .presets.some((preset) => tagSetsEqual(tags, preset.tags));
-    const { setStampPickMode, setStampTags, setMode } =
-        useSelectionStore.getState();
-    setStampPickMode(isKit ? "kit" : "tag");
-    setStampTags(tags);
-    setMode("stamp");
 };
 
 /**

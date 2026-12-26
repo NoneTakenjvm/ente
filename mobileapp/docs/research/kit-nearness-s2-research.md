@@ -10,6 +10,7 @@ Anonymised corpus only (`t_` tag ids, `k_` kit ids). No embeddings, hashes or na
 
 ## Current state
 
+- Pass 9 (which tags look wrong) is in production since `0.3.248`. It uses the detectors of pass 8.
 - Pass 8 (steadier learner, people named in Ente) is in production since `0.3.247`. It builds on pass 7.
 - Pass 7 (one calibrated detector per tag) is in production since `0.3.245`. It replaced the default genome (passes 1 to 3b), the pass-5 margins, the per-kit tuner and the kit presence estimator. The modules those sections name are gone; their findings still explain the design.
 - Pass 4 was a stepping stone; pass 5 supersedes its scorer. Pass 4's protocol still applies.
@@ -283,6 +284,30 @@ A re-scan also needs a retrained rotation probe.
 **Not tried:** judging the learning photos with detectors that have not seen them, which should find more missing tags but takes several times the learning time.
 
 **Not testable on these sets:** capture time (tags of photos from the same day gave +1.2 for the right kit on 460 photos, within noise, but these are single photos by 8,000 people).
+
+## Pass 9: which tags look wrong (shipped, `0.3.248`)
+
+**Question.** Sorting a tag's photos by worst fit puts wrong tags first (passes 7 and 8), but a list of incorrect tags needs an end.
+
+**Rule.** A photo is listed for a tag it has when its log-odds are more than 2 standard deviations below the average of all photos with the tag (`groupIncorrectTags` in `src/lib/tag-check.ts`).
+
+**Data.** The public sets and learner of pass 8, in Python, every photo judged by detectors that learned from it, like in the app. Each tag was also put on photos that lack it, 2 or 5 for every 100 that have it: random ones, or "alike" ones from the tenth of the photos most like the tag's own. 3 runs each.
+
+| set | listed when nothing is wrong | 2 wrong: right / found, % | 5 wrong: right / found, % | the same for "alike" ones |
+| --- | --- | --- | --- | --- |
+| MIRFLICKR, 9,837 photos, 24 tags | 3.2% | 39 / 70 | 69 / 58 | 30 / 52, 52 / 38 |
+| MIRFLICKR, 800 photos | 1.8% | 40 / 44 | 70 / 39 | 41 / 44, 62 / 32 |
+| COCO, 4,020 photos, 24 tags | 2.6% | 31 / 41 | 62 / 35 | 18 / 24, 26 / 13 |
+| COCO, 4,648 photos, 60 tags | 2.9% | 34 / 50 | 65 / 40 | 23 / 32, 41 / 24 |
+| COCO, 1,200 photos, 60 tags | 2.6% | 33 / 42 | 64 / 36 | 24 / 28, 45 / 22 |
+| family album, tags for people, with people named in Ente | 6.9% | 24 / 89 | 51 / 87 | not tried |
+
+"Right" is the share of the list that is a wrong tag, "found" the share of the wrong tags on the list. "Listed" is a share of all tags on photos. Some of what is listed when nothing is wrong are mistakes in the public labels, which count against the rule here.
+
+- **2.5 standard deviations** lists 0.5 to 1.0% and is right more often (55 to 57% and 81 to 90%), but finds half as many (18 to 38% and 12 to 24%). 2 was chosen because looking at a photo costs a glance.
+- **Compared with a fixed chance**, in lists of the same length (1% of all tags, 5 wrong), in the order of the table: 83, 83, 81, 83 and 83% right against 78, 82, 55, 63 and 73%. A detector learns from the wrong tags too, so it calls some of them likely, mostly those of tags with few photos.
+
+**No gain:** the chance relative to the tag's average chance (finds 1 to 12% in small libraries), median and quartiles instead of average and standard deviation, a bell curve for each side, the distance from the photos without the tag, combinations of these.
 
 ## Kit presence: the "kit likeness" list (shipped, `0.3.122`)
 

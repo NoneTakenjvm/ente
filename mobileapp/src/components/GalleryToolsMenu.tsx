@@ -63,6 +63,7 @@ export function GalleryToolsMenu({
     counts,
     filterTarget = "gallery",
 }: GalleryToolsMenuProps): JSX.Element {
+    const router = useRouter();
     const { filter, actions } = useTagFilterBinding(filterTarget);
     const hasQueryContent = counts !== undefined && isTagFilterActive(filter);
     const selectionMode = useSelectionStore((s) => s.mode);
@@ -119,7 +120,9 @@ export function GalleryToolsMenu({
             return;
         }
         const ordering = useUIStore.getState().ordering;
+        // The tag checks on the Manage page keep the stamp of their own tag.
         if (
+            router.pathname !== "/manage" &&
             ordering?.kind === "nearness" &&
             isTagFilterActive(ordering.filter)
         ) {
@@ -200,7 +203,8 @@ export function GalleryToolsMenu({
     const queryEditor = counts ? (
         <TagQueryEditor filter={filter} actions={actions} counts={counts} />
     ) : null;
-    const showJobs = filterTarget === "gallery";
+    // Jobs open in place of the main gallery.
+    const showJobs = router.pathname === "/gallery";
 
     return (
         <>

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     applyTagRulesToIndex,
     impliedTagsOf,
+    removableFileIdsByTag,
     rewriteTagRules,
     withImpliedTags,
 } from "@/lib/tag-rules";
@@ -60,6 +61,20 @@ describe("tag rules", () => {
         const result = applyTagRulesToIndex(tags, fileIdsByTag, new Map());
         expect(result.tags).toBe(tags);
         expect(result.fileIdsByTag).toBe(fileIdsByTag);
+    });
+
+    it("finds the files that would lose a tag if it were removed", () => {
+        const removable = removableFileIdsByTag(
+            new Map([
+                ["kitten", new Set([1, 2])],
+                ["cat", new Set([2, 3])],
+                ["animal", new Set([1, 3, 4])],
+            ]),
+            new Map([["kitten", ["cat"]], ["cat", ["animal"]]]),
+        );
+        expect([...removable.get("kitten")!]).toEqual([1, 2]);
+        expect([...removable.get("cat")!]).toEqual([3]);
+        expect([...removable.get("animal")!]).toEqual([4]);
     });
 
     it("renames, merges and deletes tags on both sides of rules", () => {

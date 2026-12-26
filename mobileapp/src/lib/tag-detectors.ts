@@ -585,7 +585,7 @@ const backwardSolve = (
 };
 
 /** Population standard deviation; zero spread reports 1 so scaling is a no-op. */
-const standardDeviation = (values: Float64Array): number => {
+export const standardDeviation = (values: Float64Array): number => {
     let mean = 0;
     for (const value of values) {
         mean += value / values.length;

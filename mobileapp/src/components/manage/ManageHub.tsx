@@ -9,6 +9,7 @@ import {
     ListTodo,
     Minimize2,
     ScanSearch,
+    SearchX,
     Settings,
     Tags,
     Trash2,
@@ -69,7 +70,7 @@ const hubCategories = [
     {
         id: "tools",
         title: "Tools",
-        description: "Tag Helper, missing tags, duplicates, similar photos, compress, and auto-crop.",
+        description: "Tag Helper, missing and incorrect tags, duplicates, similar photos, compress, and auto-crop.",
         icon: Wrench,
     },
     {
@@ -122,6 +123,12 @@ const toolCategories = [
         title: "Missing tags",
         description: "Find tagged photos that should probably have another tag.",
         icon: ScanSearch,
+    },
+    {
+        id: "incorrect-tags",
+        title: "Incorrect tags",
+        description: "Find photos that don't seem to fit a tag they have.",
+        icon: SearchX,
     },
     {
         id: "exact",
