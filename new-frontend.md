@@ -6,13 +6,15 @@
 
 | Field | Value |
 |---|---|
-| **Last updated** | 2026-12-24 |
+| **Last updated** | 2026-12-26 |
 | **Last agent / session** | Jobs + scan count fix (`0.3.238`, uncommitted); before that, "Needs rotating" sort + Rotate tool suggestions (`0.3.227`–`0.3.228`, uncommitted); before that, upload time estimate from file id order (`0.3.226`, uncommitted); before that, tag type filter, collapsible filter summary, gallery date headers (`0.3.225`, uncommitted); before that, Tag Helper replaces Review kit (`0.3.224`); before that, cleanup merges tags onto keepers (`0.3.220`); before that, Similar compact cards + Recent scope (`0.3.219`); before that, Similar review facelift (`0.3.218`); before that, Exempt pair for Similar (`0.3.217`, uncommitted); before that, Similar scope: whole library / latest uploads / picked (`0.3.216`, uncommitted); before that, Similar is pure CLIP: all-pairs scan in a worker + one-to-one closest pairs (`0.3.212`, uncommitted) |
 | **Current milestone** | Post-M8 UX / upload performance |
 | **Blockers** | ffmpeg WASM still heavy when VideoEncoder is unavailable; test-account password must be rotated (was in prod chunks + git history) |
 | **Next recommended action** | Phone QA of `0.3.238` (Jobs, list below), then `0.3.228`/`0.3.227` (Needs rotating sort + suggestions, list below), `0.3.226` (upload day headers show the real upload days) and `0.3.225` (list below), then `0.3.224` Tag Helper (list below), then `0.3.212` and `0.3.209` (lists below), then `0.3.208` and the `0.3.195`–`0.3.203` lists. Watch the first CI run on push. Rotate the test-account password. |
 
-**This session (uncommitted, `0.3.238`): Jobs, scan counts**
+**This session (uncommitted, `0.3.244`): uncapped Recents** — removed the 50-session and 100-tombstone caps in `lib/view-sessions.ts`; only a manual delete removes a session. Watch: the organizer config blob now grows with history and is rewritten on each save. Devices still on an older build re-apply the cap when they sync, so update them all.
+
+**Previous session (uncommitted, `0.3.238`): Jobs, scan counts**
 - **Jobs** — Manage → Jobs creates a job (name + tag filter); Gallery → Tools → Jobs opens it. The gallery then shows one batch (`components/JobMediaView.tsx`; size in Settings → Jobs, default 20) with Next / Finish, Undo in the toast, and the normal tools. Model and rules in `lib/media-jobs.ts` ([Note: media job progress]): the batch is stored as ids, so tagging a photo out of the filter does not remove it; ids become "done" only when the batch is left. Changing a job's filters drops its current batch.
 - **Sync** — `mediaJobs` in the organizer config, merged per job in `mergeOrganizerAppConfig` (newer copy wins, done ids are unioned, deletes stay as `null`). Done ids are packed (`lib/packed-file-ids.ts`). Crop/compress replacements keep their place through `replaceFile`; tag renames rewrite job filters like album queries.
 - **Scan counts** — Settings (CLIP, quality) and Similar compared the raw index size with the eligible photos, but the indexes keep entries for deleted, replaced and archived files. That gave x > y and disabled the scan button while photos were still missing. They now use `countIndexedFiles` (`lib/job-utils.ts`), and a finished scan says how many images it could not read.

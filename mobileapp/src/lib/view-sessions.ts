@@ -5,8 +5,9 @@
  * active-session lifecycle live in {@link useViewSessionsStore}.
  *
  * [Note: View sessions cloud] Cross-device copy lives in organizer
- * `_organizer_app_v1.viewSessions` (cap 50, LWW per id via endTime, tombstones
- * for deletes). Local encrypted IDB remains the fast cache.
+ * `_organizer_app_v1.viewSessions` (LWW per id via endTime, tombstones for
+ * deletes). Local encrypted IDB remains the fast cache. Sessions and tombstones
+ * are uncapped: only a manual delete removes a session.
  */
 
 /** Resume the latest session when activity returns within this window. */
@@ -14,12 +15,6 @@ export const VIEW_SESSION_RESUME_MS = 30 * 60 * 1000;
 
 /** Full-view dwell required before a view counts. */
 export const VIEW_SESSION_QUALIFY_MS = 1000;
-
-/** Max sessions kept in organizer config / merged lists. */
-const VIEW_SESSIONS_CLOUD_CAP = 50;
-
-/** Cap deleted-session tombstones retained in organizer config. */
-const VIEW_SESSION_TOMBSTONE_CAP = 100;
 
 interface ViewRecord {
     fileId: number;
@@ -343,25 +338,6 @@ const preferViewSession = (
 };
 
 /**
- * Newest-first list capped to {@link VIEW_SESSIONS_CLOUD_CAP}.
- */
-const capViewSessions = (
-    sessions: readonly ViewSession[],
-    cap: number = VIEW_SESSIONS_CLOUD_CAP,
-): ViewSession[] => sortSessionsNewestFirst([...sessions]).slice(0, cap);
-
-/**
- * Keep the newest tombstones only.
- */
-const capViewSessionTombstones = (
-    tombstones: readonly ViewSessionTombstone[],
-    cap: number = VIEW_SESSION_TOMBSTONE_CAP,
-): ViewSessionTombstone[] =>
-    [...tombstones]
-        .sort((a, b) => b.deletedAt - a.deletedAt)
-        .slice(0, cap);
-
-/**
  * Normalise a session for storage: fixed key order plus the derived aggregates
  * (`totalViewTimeMs`, `totalViews`, `uniqueFileIds`, `lastViewedFileId`) that
  * the cloud copy has always carried. Readers recompute them from `views`.
@@ -425,15 +401,13 @@ export const mergeCloudViewSessions = (
     }
 
     return {
-        sessions: capViewSessions([...sessionMap.values()]).map(
+        sessions: sortSessionsNewestFirst([...sessionMap.values()]).map(
             toCloudSession,
         ),
-        tombstones: capViewSessionTombstones(
-            [...tombstoneMap.entries()].map(([id, deletedAt]) => ({
-                id,
-                deletedAt,
-            })),
-        ),
+        // Newest first, so equal payloads stringify identically.
+        tombstones: [...tombstoneMap.entries()]
+            .map(([id, deletedAt]) => ({ id, deletedAt }))
+            .sort((a, b) => b.deletedAt - a.deletedAt),
     };
 };
 
