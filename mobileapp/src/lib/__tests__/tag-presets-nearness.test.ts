@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     matchNearnessFilterToKitPreset,
     nearnessFilterFromKitTags,
+    requiredTagsOfFilter,
     stampTagsFromNearnessFilter,
 } from "@/lib/tag-presets";
 import { emptyTagFilter } from "@/lib/tag-filter";
@@ -53,6 +54,41 @@ describe("matchNearnessFilterToKitPreset", () => {
             "include",
         );
         expect(matchNearnessFilterToKitPreset(other, presets)).toBeUndefined();
+    });
+});
+
+describe("requiredTagsOfFilter", () => {
+    const flatAnd = setTagFilterModeOnFilter(
+        setTagFilterModeOnFilter(emptyTagFilter(), "sand", "include"),
+        "sea",
+        "include",
+    );
+
+    it("returns the tags of a flat AND of includes", () => {
+        expect(requiredTagsOfFilter(flatAnd)).toEqual(["sand", "sea"]);
+    });
+
+    it("returns the tags of one kit", () => {
+        const filter = nearnessFilterFromKitTags(["sand", "sea"]);
+        expect(requiredTagsOfFilter(filter)).toEqual(["sand", "sea"]);
+    });
+
+    it("returns undefined for excludes, OR, scopes, or an empty filter", () => {
+        expect(
+            requiredTagsOfFilter(
+                setTagFilterModeOnFilter(flatAnd, "street", "exclude"),
+            ),
+        ).toBeUndefined();
+        expect(
+            requiredTagsOfFilter({
+                ...flatAnd,
+                root: { ...flatAnd.root, op: "or" },
+            }),
+        ).toBeUndefined();
+        expect(
+            requiredTagsOfFilter({ ...flatAnd, favoritesScope: "favorites" }),
+        ).toBeUndefined();
+        expect(requiredTagsOfFilter(emptyTagFilter())).toBeUndefined();
     });
 });
 

@@ -121,6 +121,21 @@ export const typeForTag = (
 ): string => tagTypeByName.get(tagName) ?? DEFAULT_TAG_TYPE;
 
 /**
+ * Tags assigned to `category`, in stable name order.
+ */
+export const tagsInCategory = (
+    tags: readonly string[],
+    category: string,
+    tagTypeByName: ReadonlyMap<string, string>,
+): string[] =>
+    tags
+        .filter(
+            (tag) =>
+                tag.length > 0 && typeForTag(tag, tagTypeByName) === category,
+        )
+        .sort((a, b) => a.localeCompare(b));
+
+/**
  * Whether the tag participates in kit nearness (default false).
  */
 export const isTagIncludedInKitNearness = (

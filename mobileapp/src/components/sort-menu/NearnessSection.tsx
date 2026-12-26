@@ -3,7 +3,6 @@ import { OptionsSection, type SectionState } from "@/components/ScopeFilterMenu"
 import { TagFilterEditor } from "@/components/TagFilterEditor";
 import { KitPicker, kitLabel } from "@/components/sort-menu/KitPicker";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import type { ScopeCounts } from "@/hooks/use-scope-counts";
 import { useTagFilterDraft } from "@/hooks/use-tag-filter-draft";
 import {
@@ -44,12 +43,6 @@ export function NearnessSection({
     const ordering = useUIStore((s) => s.ordering);
     const setOrdering = useUIStore((s) => s.setOrdering);
     const reapplyNearness = useUIStore((s) => s.reapplyNearness);
-    const kitLikenessRivalPenalty = useUIStore(
-        (s) => s.kitLikenessRivalPenalty,
-    );
-    const setKitLikenessRivalPenalty = useUIStore(
-        (s) => s.setKitLikenessRivalPenalty,
-    );
     const excludedKitLikenessIds = useUIStore(
         (s) => s.excludedKitLikenessIds,
     );
@@ -160,14 +153,6 @@ export function NearnessSection({
                         onChange={() => setView("kitPicker")}
                         onOff={turnOff}
                     />
-                    <label className="flex items-center gap-2 px-1.5 pt-0.5 text-xs text-muted-foreground">
-                        <Switch
-                            checked={kitLikenessRivalPenalty}
-                            onCheckedChange={setKitLikenessRivalPenalty}
-                            aria-label="Rival kit penalties"
-                        />
-                        Rival kit penalties
-                    </label>
                 </>
             );
         }

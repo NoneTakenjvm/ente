@@ -58,10 +58,15 @@ export function SortMenu({
     const [optionsTab, setOptionsTab] = useState<"sort" | "filter">("filter");
     const [nearnessView, setNearnessView] = useState<NearnessView>("summary");
     const sectionState = useSectionState();
+    const kitCountsVisible =
+        menuOpen &&
+        optionsTab === "sort" &&
+        (nearnessView === "kitPicker" ||
+            (ordering?.kind === "nearness" && ordering.source === "kit"));
     const kitPresenceCountById = useKitPresenceCounts(
         presets,
         matchingFiles,
-        menuOpen,
+        kitCountsVisible,
     );
     useHydrateIndexesForOrdering(ordering, presets.length > 0);
 

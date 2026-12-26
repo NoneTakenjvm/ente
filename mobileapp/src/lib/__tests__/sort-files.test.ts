@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { EnteFile } from "ente-media/file";
+import { FileType } from "ente-media/file-type";
 import {
     fileEditSortTime,
     remapSortedFilesIfSameIds,
     sortFilesByEdit,
     sortFilesByScore,
     sortFilesByUpload,
+    withUnrankedFiles,
 } from "@/lib/sort-files";
 import { fileUploadSortTime, rebuildUploadTimeBounds } from "@/core/metadata";
 import { stubFile } from "@/test-utils/fixtures";
@@ -227,5 +229,27 @@ describe("sortFilesByScore", () => {
 
     it("returns a copy", () => {
         expect(sortFilesByScore(files, scoreOf, true, true)).not.toBe(files);
+    });
+});
+
+describe("withUnrankedFiles", () => {
+    const video = stubFile({
+        id: 2,
+        metadata: { fileType: FileType.video } as EnteFile["metadata"],
+    });
+    const files = [stubFile({ id: 9 }), video, stubFile({ id: 5 })].concat(
+        [7, 8].map((id) => stubFile({ id })),
+    );
+
+    it("puts unscanned stills by id, then videos, after the best ones", () => {
+        expect(withUnrankedFiles([8, 7], files, false)).toEqual([
+            8, 7, 5, 9, 2,
+        ]);
+    });
+
+    it("puts unscanned stills before the worst ones, videos still last", () => {
+        expect(withUnrankedFiles([8, 7], files, true)).toEqual([
+            5, 9, 7, 8, 2,
+        ]);
     });
 });

@@ -19,6 +19,8 @@ export interface WorkerClientOptions {
     timeoutMs?: number;
     /** Rejection reason for a timeout. */
     timeoutError?: () => Error;
+    /** Runs whenever the pool is torn down, to forget what its workers held. */
+    onTerminate?: () => void;
 }
 
 /** Drops the `id` the client assigns, distributing over unions of requests. */
@@ -50,6 +52,8 @@ export interface WorkerClient<
      * The next request lazily creates a fresh pool.
      */
     terminate: (reason?: Error) => void;
+    /** Free the workers' memory now, unless a request is still in flight. */
+    release: () => void;
 }
 
 type PendingRequest<Response> = {
@@ -119,6 +123,13 @@ export const createWorkerClient = <
             settle(id)?.reject(reason);
         }
         idleTimer?.clear();
+        options.onTerminate?.();
+    };
+
+    const release = (): void => {
+        if (pending.size === 0) {
+            terminate();
+        }
     };
 
     const createPool = (): Worker[] =>
@@ -200,5 +211,5 @@ export const createWorkerClient = <
             }
         });
 
-    return { request, terminate };
+    return { request, terminate, release };
 };

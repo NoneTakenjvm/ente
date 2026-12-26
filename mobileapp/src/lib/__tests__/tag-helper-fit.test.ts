@@ -1,21 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { KIT_EMBEDDING_DIMS } from "@/lib/kit-embedding";
+import type { DetectorLibrary } from "@/lib/tag-detector-job";
+import type { TagDetector } from "@/lib/tag-detectors";
 import {
-    buildKitFitModels,
     isFileUntagged,
+    listHelperKits,
     listUntaggedImageIds,
     rankKitsForImage,
-    type KitFitModel,
+    type HelperKit,
 } from "@/lib/tag-helper-fit";
+import { configFromPersisted } from "@/lib/tag-types";
 import { fileWithOrganizerTags } from "@/lib/tag-writes";
-import { axis, embMap } from "@/test-utils/fixtures";
+import { useTagStore } from "@/stores/tag-store";
+import { axis, bareFile, embMap } from "@/test-utils/fixtures";
 import { FileType } from "ente-media/file-type";
 import type { EnteFile } from "ente-media/file";
-import type * as ClipText from "@/lib/clip-text";
-
-vi.mock("@/lib/clip-text", async (importOriginal) => ({
-    ...(await importOriginal<typeof ClipText>()),
-    loadKitTextVector: async () => null,
-}));
 
 const libraryFile = (
     id: number,
@@ -40,19 +39,6 @@ const libraryFile = (
         } as unknown as EnteFile,
         tags,
     );
-
-const fitModel = (
-    name: string,
-    prototype: Float32Array,
-    memberDistances: number[],
-): KitFitModel => ({
-    preset: { id: name, name, tags: [name] },
-    memberCount: memberDistances.length,
-    prototypes: [prototype],
-    memberDistances: Float64Array.from(memberDistances),
-});
-
-const nearMembers = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06];
 
 describe("isFileUntagged", () => {
     it("ignores tags whose presence is turned off", () => {
@@ -88,72 +74,143 @@ describe("listUntaggedImageIds", () => {
     });
 });
 
-describe("buildKitFitModels", () => {
-    it("skips presets without tags", async () => {
-        const models = await buildKitFitModels(
+describe("listHelperKits", () => {
+    afterEach(() => {
+        useTagStore.setState({ typeConfig: configFromPersisted(undefined) });
+    });
+
+    // File 4 carries the tags but has no vector, so it is not learned from.
+    const library: DetectorLibrary = {
+        files: [1, 2, 3, 4].map(bareFile),
+        embeddings: embMap([1, 2, 3].map((id) => [id, axis(0)])),
+        fileIdsByTag: new Map([
+            ["dog", new Set([1, 2, 4])],
+            ["beach", new Set([1, 3, 4])],
+        ]),
+        learningTags: new Set(["dog", "beach"]),
+    };
+
+    it("skips kits without tags and counts photos having every tag", () => {
+        expect(library.embeddings.get(1)).toHaveLength(KIT_EMBEDDING_DIMS);
+        const kits = listHelperKits(
             [
                 { id: "empty", name: "Empty", tags: [] },
                 { id: "dog", name: "Dog", tags: ["dog"] },
+                { id: "both", name: "Both", tags: ["dog", "beach"] },
+                { id: "new", name: "New", tags: ["dog", "nobody"] },
             ],
-            [],
-            new Map(),
-            new Map(),
+            library,
         );
-        expect(models.map((model) => model.preset.id)).toEqual(["dog"]);
+        expect(
+            kits.map((kit) => [kit.preset.id, kit.tags, kit.memberCount]),
+        ).toEqual([
+            ["dog", ["dog"], 2],
+            ["both", ["dog", "beach"], 1],
+            ["new", ["dog", "nobody"], 0],
+        ]);
     });
 
-    it("leaves out members that are themselves the prototype", async () => {
-        const ids = [1, 2, 3, 4, 5];
-        const models = await buildKitFitModels(
-            [{ id: "dog", name: "Dog", tags: ["dog"] }],
-            ids.map((id) => libraryFile(id, { tags: ["dog"] })),
-            new Map([["dog", new Set(ids)]]),
-            embMap(ids.map((id): [number, number[]] => [id, axis(0)])),
+    it("includes tags implied by rules", () => {
+        useTagStore.setState({
+            typeConfig: {
+                ...configFromPersisted(undefined),
+                impliedTagsByName: new Map([["puppy", ["dog"]]]),
+            },
+        });
+        const [kit] = listHelperKits(
+            [{ id: "puppy", name: "Puppy", tags: ["puppy"] }],
+            library,
         );
-        expect(models[0]!.memberCount).toBe(5);
-        expect(models[0]!.memberDistances).toHaveLength(0);
+        expect(kit!.tags).toEqual(["puppy", "dog"]);
     });
 });
 
 describe("rankKitsForImage", () => {
-    it("puts the kit whose members the photo sits near first", () => {
-        const ranked = rankKitsForImage(Float32Array.from(axis(0)), [
-            fitModel("Dog", Float32Array.from(axis(1)), nearMembers),
-            fitModel("Beach", Float32Array.from(axis(0)), nearMembers),
-        ]);
-        expect(ranked.map((fit) => fit.preset.name)).toEqual([
-            "Beach",
-            "Dog",
-        ]);
-        expect(ranked[0]!.match).toBe(1);
-        expect(ranked[1]!.match).toBe(0);
+    const kit = (
+        name: string,
+        tags: string[],
+        memberCount: number,
+    ): HelperKit => ({
+        id: name,
+        tags,
+        preset: { id: name, name, tags },
+        memberCount,
     });
 
-    it("shows no match below five members and ranks those kits after calibrated ones", () => {
-        const ranked = rankKitsForImage(Float32Array.from(axis(0)), [
-            fitModel("Small", Float32Array.from(axis(0)), [0.01, 0.02, 0.03]),
-            fitModel("Beach", Float32Array.from(axis(0)), nearMembers),
-        ]);
-        expect(ranked.map((fit) => fit.preset.name)).toEqual([
-            "Beach",
-            "Small",
-        ]);
-        expect(ranked[1]!.match).toBeUndefined();
+    /** A detector that reads its log-odds straight from one vector entry. */
+    const readsAxis = (index: number): TagDetector => ({
+        weights: Float32Array.from(axis(index, 3)),
+        offset: 0,
+        prevalence: 0.5,
     });
 
-    it("orders by member count when the photo has no embedding", () => {
-        const ranked = rankKitsForImage(undefined, [
-            fitModel("Dog", Float32Array.from(axis(1)), [0.01, 0.02, 0.03]),
-            fitModel("Beach", Float32Array.from(axis(0)), nearMembers),
-        ]);
+    const detectors = new Map([
+        ["puppy", readsAxis(0)],
+        ["dog", readsAxis(1)],
+        ["beach", readsAxis(2)],
+    ]);
+
+    const names = (vector: number[] | undefined, kits: HelperKit[]): string[] =>
+        rankKitsForImage(
+            vector && Float32Array.from(vector),
+            kits,
+            detectors,
+        ).map((fit) => fit.preset.name);
+
+    it("puts the best match first, whatever the member counts", () => {
+        const ranked = rankKitsForImage(
+            Float32Array.from([-2, -2, 2]),
+            [kit("Dog", ["dog"], 50), kit("Beach", ["beach"], 1)],
+            detectors,
+        );
+        expect(ranked.map((fit) => fit.preset.name)).toEqual(["Beach", "Dog"]);
+        const chance = (logOdds: number): number =>
+            1 / (1 + Math.exp(-logOdds));
+        expect(ranked[0]!.match).toBeCloseTo(
+            chance(2) * (1 - chance(-2)) ** 2,
+            6,
+        );
+    });
+
+    it("lists kits with an unknown tag last, by member count", () => {
+        const ranked = rankKitsForImage(
+            Float32Array.from([0, 0, 0]),
+            [
+                kit("Rare", ["nobody"], 2),
+                kit("Common", ["dog", "nobody"], 9),
+                kit("Beach", ["beach"], 0),
+            ],
+            detectors,
+        );
         expect(ranked.map((fit) => fit.preset.name)).toEqual([
             "Beach",
-            "Dog",
+            "Common",
+            "Rare",
         ]);
-        expect(
-            ranked.every(
-                (fit) => fit.match === undefined && fit.distance === Infinity,
-            ),
-        ).toBe(true);
+        expect(ranked.slice(1).map((fit) => fit.match)).toEqual([
+            undefined,
+            undefined,
+        ]);
+    });
+
+    it("orders by member count without a vector", () => {
+        const ranked = rankKitsForImage(
+            undefined,
+            [kit("Dog", ["dog"], 3), kit("Beach", ["beach"], 8)],
+            detectors,
+        );
+        expect(ranked.map((fit) => [fit.preset.name, fit.match])).toEqual([
+            ["Beach", undefined],
+            ["Dog", undefined],
+        ]);
+    });
+
+    it("prefers a kit over one holding only its implied tag", () => {
+        const kits = [
+            kit("Dog", ["dog"], 50),
+            kit("Puppy", ["puppy", "dog"], 1),
+        ];
+        expect(names([1, 3, -3], kits)).toEqual(["Puppy", "Dog"]);
+        expect(names([-1, 3, -3], kits)).toEqual(["Dog", "Puppy"]);
     });
 });

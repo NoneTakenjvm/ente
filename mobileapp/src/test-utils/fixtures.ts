@@ -46,7 +46,7 @@ export const fileWithTags = (
 /** Only an `id`, for tests that never look at anything else on the file. */
 export const bareFile = (id: number): EnteFile => ({ id }) as EnteFile;
 
-export const toEmb = (values: number[]): Float32Array =>
+const toEmb = (values: number[]): Float32Array =>
     Float32Array.from(values);
 
 export const embMap = (

@@ -1,5 +1,4 @@
 import {
-    startTransition,
     useCallback,
     useEffect,
     useMemo,
@@ -22,41 +21,12 @@ import {
     cancelRelativeSortInWorker,
     sortRelativeIdsInWorker,
 } from "@/lib/relative-sort-job";
+import { useDetectorOrder } from "@/hooks/use-detector-order";
 import { KIT_EMBEDDING_DIMS, embedTextInWorker } from "@/lib/kit-embedding";
-import {
-    KIT_TEXT_PRIOR_WEIGHT,
-    kitTextPriorFits,
-    loadKitTextVector,
-    peekKitTextVector,
-    photoTextPrompt,
-    rankFileIdsByText,
-} from "@/lib/clip-text";
-import { sortFilesByTagFilterFit } from "@/lib/tag-filter-fit-sort";
+import { photoTextPrompt, rankFileIdsByText } from "@/lib/clip-text";
 import { sortFilesByRotationLikelihood } from "@/lib/rotation-sort";
 import { isEnteVideoFile } from "@/lib/media-kind";
 import { tagsUpdatedTime } from "@/lib/tags";
-import { buildKitEmbeddingPrototypes } from "@/lib/kit-nearness-embedding-eval";
-import { DEFAULT_KIT_EMBEDDING_GENOME } from "@/lib/kit-nearness-embedding-genome";
-import {
-    MAX_KIT_SEEDS,
-    kitEmbeddingDistanceCompetitive,
-    kitEmbeddingRivalWeights,
-    listKitSeedIds,
-    pickKitEmbeddingMedoids,
-    sortFilesByKitEmbeddingCompetitive,
-} from "@/lib/kit-nearness-sort";
-import {
-    buildKitMarginsRanking,
-    rankByKitMarginsInWorker,
-    type KitMarginsRankingInput,
-} from "@/lib/kit-nearness-margins-job";
-import { matchNearnessFilterToKitPreset } from "@/lib/tag-presets";
-import {
-    buildTagCategoryPrototypes,
-    tagsInCategory,
-} from "@/lib/tag-category-nearness";
-import { eligibleImageFiles } from "@/lib/job-utils";
-import { runKitEmbeddingJob } from "@/lib/kit-embedding";
 import { reconcileShuffledIds } from "@/lib/shuffle-files";
 import {
     countTagFilterClauses,
@@ -65,17 +35,13 @@ import {
     patchFilteredFilesForTagTouch,
     type TagFilterSelection,
 } from "@/lib/tag-filter";
-import { useFavoritesStore } from "@/stores/favorites-store";
 import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useQualityIndexStore } from "@/stores/quality-index-store";
 import { useSelectionStore } from "@/stores/selection-store";
-import { useSessionStore } from "@/stores/session-store";
-import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useTagStore } from "@/stores/tag-store";
 import { useUIStore } from "@/stores/ui-store";
 import type { EnteFile } from "ente-media/file";
 import { toast } from "sonner";
-import { errorMessage } from "@/lib/format";
 
 /** Keep a frozen id order; drop gone ids; append newcomers at the end. */
 const reconcileFrozenFileOrder = (
@@ -151,7 +117,6 @@ export function useMediaDisplayPipeline({
     const setOrdering = useUIStore((s) => s.setOrdering);
     const viewportTargetWidth = useUIStore((s) => s.viewportTargetWidth);
     const viewportTargetHeight = useUIStore((s) => s.viewportTargetHeight);
-    const nearnessEpoch = useUIStore((s) => s.nearnessEpoch);
 
     const embeddingHydrated = useEmbeddingIndexStore((s) => s.isHydrated);
     const embeddingCount = useEmbeddingIndexStore((s) => s.entries.size);
@@ -250,114 +215,6 @@ export function useMediaDisplayPipeline({
         };
     }, [clearNearnessOnUnmount]);
 
-    useEffect(() => {
-        if (!nearnessActive || !nearnessFilter || !embeddingHydrated || !initialLoadDone) {
-            return;
-        }
-        let cancelled = false;
-        const abort = new AbortController();
-
-        void (async (): Promise<void> => {
-            const userId = useSessionStore.getState().userID ?? 0;
-            const tagState = useTagStore.getState();
-            const kit = matchNearnessFilterToKitPreset(
-                nearnessFilter,
-                useTagSpeedStore.getState().presets,
-            );
-            if (kit && peekKitTextVector(kit.tags) === undefined) {
-                const textToastId = toast.loading("Reading kit tags…");
-                await loadKitTextVector(kit.tags);
-                toast.dismiss(textToastId);
-                if (cancelled) {
-                    return;
-                }
-                useUIStore.getState().reapplyNearness();
-                return;
-            }
-            const seedMatches = filterFilesByTags(
-                seedFiles,
-                nearnessFilter,
-                tagState.fileIdsByTag,
-                {
-                    favoriteFileIds:
-                        useFavoritesStore.getState().favoriteFileIds,
-                    includeInEffectsPresenceByName:
-                        tagState.typeConfig.includeInEffectsPresenceByName,
-                    tagTypeByName: tagState.typeConfig.tagTypeByName,
-                },
-            );
-            const seeds = eligibleImageFiles(seedMatches, userId)
-                .sort((a, b) => a.id - b.id)
-                .slice(0, MAX_KIT_SEEDS);
-            if (seeds.length === 0) {
-                // A kit with a text vector still ranks with no seeds.
-                if (!kit || !peekKitTextVector(kit.tags)) {
-                    toast.message(
-                        "No photos match the nearness filter. Adjust tags or scopes.",
-                    );
-                }
-                return;
-            }
-
-            let entries = useEmbeddingIndexStore.getState().entries;
-            const missingSeeds = seeds.filter((file) => !entries.has(file.id));
-            if (missingSeeds.length > 0) {
-                const toastId = toast.loading(
-                    `Embedding ${missingSeeds.length} seed photo${missingSeeds.length === 1 ? "" : "s"}…`,
-                );
-                try {
-                    entries = await runKitEmbeddingJob({
-                        files: missingSeeds,
-                        userId,
-                        existing: new Map(entries),
-                        signal: abort.signal,
-                    });
-                } catch (error) {
-                    if (!cancelled && !abort.signal.aborted) {
-                        toast.dismiss(toastId);
-                        toast.error(
-                            errorMessage(error, "Could not embed seed photos"),
-                        );
-                    }
-                    return;
-                }
-                if (cancelled || abort.signal.aborted) {
-                    toast.dismiss(toastId);
-                    return;
-                }
-                useEmbeddingIndexStore.getState().setEntries(entries);
-                toast.dismiss(toastId);
-                useUIStore.getState().reapplyNearness();
-                return;
-            }
-
-            if (
-                pickKitEmbeddingMedoids(
-                    seeds.map((file) => file.id),
-                    entries,
-                ).length === 0
-            ) {
-                toast.message(
-                    "Could not build nearness. Run Manage → Settings → Scan CLIP embeddings.",
-                );
-            }
-        })();
-
-        return (): void => {
-            cancelled = true;
-            abort.abort();
-        };
-        // Intentionally omit seedFiles: stamp/library patches must not re-embed
-        // or bump nearness; Reapply (nearnessEpoch) is the rebuild trigger.
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot on apply
-    }, [
-        embeddingHydrated,
-        initialLoadDone,
-        nearnessActive,
-        nearnessEpoch,
-        nearnessFilter,
-    ]);
-
     const computeVisibleFiles = useCallback((): EnteFile[] => {
         if (!isTagFilterActive(tagFilter)) {
             return baseFiles;
@@ -375,213 +232,22 @@ export function useMediaDisplayPipeline({
         );
     }, [baseFiles, favoriteFileIds, tagFilter]);
 
-    const frozenNearness = useMemo((): {
-        orderIds: number[];
-        marginsInput?: KitMarginsRankingInput;
-    } => {
-        const current = useUIStore.getState().ordering;
-        const filter =
-            current?.kind === "nearness" ? current.filter : undefined;
-        if (!filter || !isTagFilterActive(filter) || !embeddingHydrated) {
-            return { orderIds: [] };
-        }
-        const embeddings = useEmbeddingIndexStore.getState().entries;
-        const tagState = useTagStore.getState();
-        const favoriteIds = useFavoritesStore.getState().favoriteFileIds;
-        const options = {
-            favoriteFileIds: favoriteIds,
-            includeInEffectsPresenceByName:
-                tagState.typeConfig.includeInEffectsPresenceByName,
-            tagTypeByName: tagState.typeConfig.tagTypeByName,
-        };
-        const seedIds = filterFilesByTags(
-            seedFiles,
-            filter,
-            tagState.fileIdsByTag,
-            options,
-        )
-            .filter((file) => !isEnteVideoFile(file))
-            .map((file) => file.id);
-        const matchedKit = matchNearnessFilterToKitPreset(
-            filter,
-            useTagSpeedStore.getState().presets,
-        );
-        const selectedGenome =
-            matchedKit?.nearnessTune?.genome ?? DEFAULT_KIT_EMBEDDING_GENOME;
-        const kitTextVector = matchedKit ?
-            peekKitTextVector(matchedKit.tags) :
-            null;
-        if (kitTextVector === undefined) {
-            // Still loading: wait instead of showing an image-only order.
-            return { orderIds: [] };
-        }
-        // [Note: Kit text prior]
-        // The kit's tag prompt counts as KIT_TEXT_PRIOR_WEIGHT example photos
-        // in the centroid, so new and small kits rank well and the text fades
-        // as seeds accumulate. It is used only when the seeds sit high among
-        // the library's cosines to the text, which drops non-visual tags.
-        const prior = kitTextVector &&
-                kitTextPriorFits(kitTextVector, seedIds, embeddings) ?
-            { vector: kitTextVector, weight: KIT_TEXT_PRIOR_WEIGHT } :
-            undefined;
-        const selectedMedoids = buildKitEmbeddingPrototypes(
-            seedIds,
-            embeddings,
-            selectedGenome,
-            prior,
-        );
-        if (!selectedMedoids.length) {
-            return { orderIds: [] };
-        }
-        const filtered = computeVisibleFiles();
-        const ui = useUIStore.getState();
-        const useRivalPenalty =
-            matchedKit !== undefined &&
-            (ui.ordering?.kind !== "nearness" ||
-                ui.ordering.source !== "kit" ||
-                ui.kitLikenessRivalPenalty);
-        const seedFileById: ReadonlyMap<number, EnteFile> = useRivalPenalty ?
-            new Map(seedFiles.map((file) => [file.id, file])) :
-            new Map();
-        const rivalMedoidSets = useRivalPenalty ?
-            useTagSpeedStore
-                .getState()
-                .presets.filter(
-                    (entry) =>
-                        entry.id !== matchedKit.id &&
-                        !ui.excludedKitLikenessIds.has(entry.id),
-                )
-                .map((entry) => {
-                    if (!entry.tags.length) {
-                        return [];
-                    }
-                    const rivalGenome =
-                        entry.nearnessTune?.genome ??
-                        DEFAULT_KIT_EMBEDDING_GENOME;
-                    return buildKitEmbeddingPrototypes(
-                        listKitSeedIds(
-                            entry.tags,
-                            tagState.fileIdsByTag,
-                            seedFileById,
-                        ),
-                        embeddings,
-                        rivalGenome,
-                    );
-                })
-                .filter((medoids) => medoids.length > 0) :
-            [];
-        const scoreOptions = {
-            lambda: selectedGenome.rivalLambda,
-            tau: selectedGenome.rivalTau,
-        };
-        const ranking = sortFilesByKitEmbeddingCompetitive(
-            filtered,
-            selectedMedoids,
-            rivalMedoidSets,
-            embeddings,
-            scoreOptions,
-        );
-        const orderIds = ranking.files.map((file) => file.id);
-        if (!matchedKit || !useRivalPenalty) {
-            return { orderIds };
-        }
-        const rivalWeights = kitEmbeddingRivalWeights(
-            selectedMedoids,
-            rivalMedoidSets,
-            scoreOptions.tau,
-        );
-        return {
-            orderIds,
-            marginsInput: {
-                kitTags: matchedKit.tags,
-                libraryFiles: seedFiles,
-                candidateFiles: filtered,
-                embeddings,
-                fileIdsByTag: tagState.fileIdsByTag,
-                includeInKitNearnessByName: tagState.typeConfig.includeInKitNearnessByName,
-                // Shown files reuse the sort's scores; only sampled library
-                // rows outside the view are scored here.
-                productionScore: (fileId) =>
-                    -(
-                        ranking.distanceById.get(fileId) ??
-                        kitEmbeddingDistanceCompetitive(
-                            fileId,
-                            selectedMedoids,
-                            rivalMedoidSets,
-                            embeddings,
-                            { ...scoreOptions, rivalWeights },
-                        )
-                    ),
-            },
-        };
-        // nearnessEpoch is the intentional rebuild trigger. Omit seedFiles /
-        // computeVisibleFiles so stamp/library patches keep the frozen order
-        // until the user clicks Reapply.
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot only on apply
-    }, [embeddingHydrated, nearnessEpoch, nearnessFilter]);
-
-    const frozenTagCategoryOrderIds = useMemo((): number[] => {
-        if (tagCategory === undefined || !embeddingHydrated) {
-            return [];
-        }
-        const tagState = useTagStore.getState();
-        const prototypes = buildTagCategoryPrototypes(
-            tagsInCategory(
-                tagState.tags,
-                tagCategory,
-                tagState.typeConfig.tagTypeByName,
-            ),
-            tagState.fileIdsByTag,
-            new Map(seedFiles.map((file) => [file.id, file])),
-            useEmbeddingIndexStore.getState().entries,
-        );
-        if (!prototypes.length) {
-            toast.message(
-                "No embedded photos carry tags in this category. Run Manage → Settings → Scan CLIP embeddings.",
-            );
-            return [];
-        }
-        return sortFilesByKitEmbeddingCompetitive(
-            computeVisibleFiles(),
-            prototypes,
-            [],
-            useEmbeddingIndexStore.getState().entries,
-        ).files.map((file) => file.id);
-        // nearnessEpoch is the rebuild trigger (apply / Reapply). Omit
-        // seedFiles / computeVisibleFiles so tag edits keep the frozen order.
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot only on apply
-    }, [embeddingHydrated, nearnessEpoch, tagCategory]);
-
-    const [learnedNearnessOrderIds, setLearnedNearnessOrderIds] = useState<
-        number[]
-    >([]);
-
-    useEffect(() => {
-        setLearnedNearnessOrderIds([]);
-        const ranking =
-            frozenNearness.marginsInput &&
-            buildKitMarginsRanking(frozenNearness.marginsInput);
-        if (!ranking) {
-            return;
-        }
-        let cancelled = false;
-        rankByKitMarginsInWorker(ranking)
-            .then((orderIds) => {
-                if (!cancelled) {
-                    startTransition(() => setLearnedNearnessOrderIds(orderIds));
-                }
-            })
-            .catch((error: unknown) => {
-                console.warn("Kit nearness margins unavailable", error);
-            });
-        return (): void => {
-            cancelled = true;
-        };
-    }, [frozenNearness]);
-
-    const frozenNearnessOrderIds = learnedNearnessOrderIds.length ?
-        learnedNearnessOrderIds :
-        frozenNearness.orderIds;
+    const tagFilterFitActive =
+        ordering?.kind === "tagFilterFit" &&
+        countTagFilterClauses(fitSortFilter.root) > 0;
+    const detectorOrderIds = useDetectorOrder({
+        ordering:
+            (ordering?.kind === "nearness" && nearnessActive) ||
+            ordering?.kind === "tagCategoryNearness" ||
+            (ordering?.kind === "tagFilterFit" && tagFilterFitActive) ?
+                ordering :
+                undefined,
+        files: baseFiles,
+        seedFiles,
+        fitFilter: fitSortFilter,
+        getFilteredFiles: computeVisibleFiles,
+        isReady: embeddingHydrated && initialLoadDone,
+    });
 
     const [frozenRelativeOrderIds, setFrozenRelativeOrderIds] = useState<
         number[]
@@ -836,9 +502,6 @@ export function useMediaDisplayPipeline({
         tagFilter,
     ]);
 
-    const tagFilterFitActive =
-        ordering?.kind === "tagFilterFit" &&
-        countTagFilterClauses(fitSortFilter.root) > 0;
     const isShuffled = ordering?.kind === "shuffled";
 
     useEffect(() => {
@@ -883,17 +546,9 @@ export function useMediaDisplayPipeline({
 
         switch (ordering?.kind) {
             case "nearness":
-                return nearnessActive ?
-                    reconcileFrozenFileOrder(
-                        filteredFiles,
-                        frozenNearnessOrderIds,
-                    ) :
-                    filteredFiles;
             case "tagCategoryNearness":
-                return reconcileFrozenFileOrder(
-                    filteredFiles,
-                    frozenTagCategoryOrderIds,
-                );
+            case "tagFilterFit":
+                return reconcileFrozenFileOrder(filteredFiles, detectorOrderIds);
             case "relative":
                 return reconcileFrozenFileOrder(
                     filteredFiles,
@@ -904,20 +559,6 @@ export function useMediaDisplayPipeline({
                     filteredFiles,
                     frozenTextMatchOrderIds,
                 );
-            case "tagFilterFit": {
-                const { direction } = ordering;
-                return tagFilterFitActive ?
-                    reuseComputedOrder(
-                        `fit:${direction}:${embeddingHydrated ? "1" : "0"}`,
-                        () =>
-                            sortFilesByTagFilterFit(
-                                filteredFiles,
-                                direction,
-                                useEmbeddingIndexStore.getState().entries,
-                            ),
-                    ) :
-                    filteredFiles;
-            }
             case "imageSize": {
                 const { direction } = ordering;
                 return reuseComputedOrder(`size:${direction}`, () =>
@@ -1003,19 +644,16 @@ export function useMediaDisplayPipeline({
                 return filteredFiles;
         }
     }, [
+        detectorOrderIds,
         embeddingCount,
         embeddingHydrated,
         filteredFiles,
-        frozenNearnessOrderIds,
         frozenRelativeOrderIds,
-        frozenTagCategoryOrderIds,
         frozenTextMatchOrderIds,
-        nearnessActive,
         ordering,
         qualityEntries,
         qualityHydrated,
         tagFilter,
-        tagFilterFitActive,
         viewportTargetHeight,
         viewportTargetWidth,
         viewerAspect,

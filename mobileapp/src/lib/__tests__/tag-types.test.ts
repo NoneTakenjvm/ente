@@ -9,6 +9,7 @@ import {
     isTagIncludedInKitNearness,
     normalizeTagTypeName,
     tagsForTypeView,
+    tagsInCategory,
     typeForTag,
 } from "@/lib/tag-types";
 
@@ -93,6 +94,22 @@ describe("tag-types", () => {
                 fileIdsByTag,
             ),
         ).toEqual(["beach", "selfie", "vietnam"]);
+    });
+
+    it("tagsInCategory lists only the category's tags, by name", () => {
+        const tagTypeByName = new Map([
+            ["dog", "animals"],
+            ["cat", "animals"],
+            ["beach", "places"],
+        ]);
+        const tags = ["dog", "beach", "cat", "untyped", ""];
+        expect(tagsInCategory(tags, "animals", tagTypeByName)).toEqual([
+            "cat",
+            "dog",
+        ]);
+        expect(
+            tagsInCategory(tags, DEFAULT_TAG_TYPE, tagTypeByName),
+        ).toEqual(["untyped"]);
     });
 
     it("normalizeTagTypeName trims and rejects empty", () => {

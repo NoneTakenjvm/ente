@@ -29,7 +29,12 @@ class MockWorker {
 }
 
 const makeClient = (
-    options: { poolSize?: number; idleMs?: number; timeoutMs?: number } = {},
+    options: {
+        poolSize?: number;
+        idleMs?: number;
+        timeoutMs?: number;
+        onTerminate?: () => void;
+    } = {},
 ) =>
     createWorkerClient<Message, Message>({
         createWorker: () => new MockWorker() as unknown as Worker,
@@ -130,5 +135,55 @@ describe("createWorkerClient", () => {
         await pending;
         vi.advanceTimersByTime(500);
         expect(worker.terminated).toBe(true);
+    });
+
+    it("release terminates an idle pool", async () => {
+        const client = makeClient({ poolSize: 2 });
+        const pending = client.request({ value: 1 });
+        const worker = MockWorker.instances[0]!;
+        worker.reply({ id: worker.posted[0]!.id, value: 1 });
+        await pending;
+
+        client.release();
+        expect(MockWorker.instances.map((w) => w.terminated)).toEqual([
+            true,
+            true,
+        ]);
+    });
+
+    it("release does nothing with a request in flight", async () => {
+        const client = makeClient();
+        const pending = client.request({ value: 1 });
+        const worker = MockWorker.instances[0]!;
+
+        client.release();
+        expect(worker.terminated).toBe(false);
+        worker.reply({ id: worker.posted[0]!.id, value: 2 });
+        expect((await pending).value).toBe(2);
+    });
+
+    it("runs onTerminate on idle timeout", async () => {
+        const onTerminate = vi.fn();
+        const client = makeClient({ idleMs: 500, onTerminate });
+        const pending = client.request({ value: 1 });
+        const worker = MockWorker.instances[0]!;
+        worker.reply({ id: worker.posted[0]!.id, value: 1 });
+        await pending;
+
+        expect(onTerminate).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(500);
+        expect(onTerminate).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs onTerminate on worker error and explicit terminate", async () => {
+        const onTerminate = vi.fn();
+        const client = makeClient({ onTerminate });
+        const pending = client.request({ value: 1 });
+        MockWorker.instances[0]!.onerror?.({ message: "boom" } as ErrorEvent);
+        await expect(pending).rejects.toThrow("boom");
+        expect(onTerminate).toHaveBeenCalledTimes(1);
+
+        client.terminate();
+        expect(onTerminate).toHaveBeenCalledTimes(2);
     });
 });

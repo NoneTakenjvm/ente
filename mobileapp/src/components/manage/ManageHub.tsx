@@ -8,6 +8,7 @@ import {
     ImageIcon,
     ListTodo,
     Minimize2,
+    ScanSearch,
     Settings,
     Tags,
     Trash2,
@@ -68,7 +69,7 @@ const hubCategories = [
     {
         id: "tools",
         title: "Tools",
-        description: "Tag Helper, duplicates, similar photos, compress, and auto-crop.",
+        description: "Tag Helper, missing tags, duplicates, similar photos, compress, and auto-crop.",
         icon: Wrench,
     },
     {
@@ -115,6 +116,12 @@ const toolCategories = [
         title: "Tag Helper",
         description: "Tag untagged photos one at a time from suggested kits.",
         icon: WandSparkles,
+    },
+    {
+        id: "missing-tags",
+        title: "Missing tags",
+        description: "Find tagged photos that should probably have another tag.",
+        icon: ScanSearch,
     },
     {
         id: "exact",

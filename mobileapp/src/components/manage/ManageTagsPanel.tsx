@@ -6,9 +6,6 @@ import {
     type FormEvent,
     type JSX,
 } from "react";
-import { toast } from "sonner";
-import { useJob } from "@/hooks/use-job";
-import { jobPercent } from "@/lib/job-utils";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Badge } from "@/components/ui/badge";
@@ -36,7 +33,6 @@ import {
 } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -56,11 +52,6 @@ import {
 } from "@/lib/tag-presets";
 import { normalizeTagName } from "@/lib/tag-writes";
 import { isReservedTag } from "@/lib/tag-filter";
-import {
-    runKitNearnessTune,
-    type KitNearnessTuneProgress,
-} from "@/lib/kit-nearness-embedding-tune";
-import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useTagStore } from "@/stores/tag-store";
@@ -100,15 +91,9 @@ export function ManageTagsPanel(): JSX.Element {
     const updatePreset = useTagSpeedStore((s) => s.updatePreset);
     const deletePreset = useTagSpeedStore((s) => s.deletePreset);
 
-    const hydrateEmbeddings = useEmbeddingIndexStore((s) => s.ensureHydrated);
-
     const [renameTarget, setRenameTarget] = useState<string | undefined>();
     const [mergeSources, setMergeSources] = useState<string[]>([]);
     const [mergeTarget, setMergeTarget] = useState<string>("");
-    const [tunePresetId, setTunePresetId] = useState<string | undefined>();
-    const tuneJob = useJob<KitNearnessTuneProgress>();
-    const tuningPresetId =
-        tuneJob.status === "running" ? tunePresetId : undefined;
     const [deleteTarget, setDeleteTarget] = useState<string | undefined>();
     const [progress, setProgress] = useState<string | undefined>();
     const [error, setError] = useState<string | undefined>();
@@ -287,77 +272,6 @@ export function ManageTagsPanel(): JSX.Element {
     const cancelRenamePreset = (): void => {
         setRenamingPresetId(undefined);
         setRenameDraft("");
-    };
-
-    const handleCancelTune = (): void => {
-        tuneJob.reset();
-        toast.message("Tune cancelled");
-    };
-
-    const handleClearTune = (presetId: string): void => {
-        updatePreset(presetId, { nearnessTune: null });
-        toast.message("Cleared kit nearness tune — using global defaults");
-    };
-
-    const handleTunePreset = (presetId: string): void => {
-        const preset = presets.find((entry) => entry.id === presetId);
-        if (!preset || tuneJob.status === "running") {
-            return;
-        }
-        setTunePresetId(presetId);
-        tuneJob.start(
-            async (signal, onProgress) => {
-                onProgress({
-                    phase: "setup",
-                    label: "Starting…",
-                    current: 0,
-                    total: 1,
-                });
-                await hydrateEmbeddings();
-                const embeddings = useEmbeddingIndexStore.getState().entries;
-                if (embeddings.size < 20) {
-                    toast.message(
-                        "Run Manage → Settings → Scan CLIP embeddings before tuning",
-                    );
-                    return;
-                }
-                if (signal.aborted) {
-                    return;
-                }
-                const result = await runKitNearnessTune({
-                    libraryFiles: useLibraryStore.getState().allFiles,
-                    kitTags: preset.tags,
-                    kitId: preset.id,
-                    embeddings,
-                    rivalKits: presets.map((entry) => ({
-                        id: entry.id,
-                        tags: entry.tags,
-                        genome: entry.nearnessTune?.genome,
-                    })),
-                    signal,
-                    onProgress,
-                });
-                if (signal.aborted) {
-                    return;
-                }
-                if (result) {
-                    updatePreset(presetId, { nearnessTune: result });
-                    toast.success(
-                        `Tuned “${preset.name}” — fitness ${(result.fitness * 100).toFixed(1)}% (default ${(result.baselineFitness * 100).toFixed(1)}%)`,
-                    );
-                } else {
-                    updatePreset(presetId, { nearnessTune: null });
-                    toast.message(
-                        `No clear gain for “${preset.name}” — keeping global defaults`,
-                    );
-                }
-            },
-            {
-                onError: (error) => {
-                    toast.error(errorMessage(error, "Tune failed"));
-                },
-            },
-        );
     };
 
     const handleOpenSuggestions = (): void => {
@@ -555,10 +469,7 @@ export function ManageTagsPanel(): JSX.Element {
                 <CardHeader>
                     <CardTitle>Tag presets</CardTitle>
                     <CardDescription>
-                        Named kits for stamp / nearness. Tune nearness runs a
-                        short holdout grid on that kit’s CLIP embeddings and
-                        keeps kit-specific params only when they beat the
-                        global default.
+                        Named kits for Stamp, Tag Helper and nearness.
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
@@ -734,92 +645,6 @@ export function ManageTagsPanel(): JSX.Element {
                                                 });
                                             }}
                                         />
-                                        {tuningPresetId === preset.id &&
-                                        tuneJob.progress ? (
-                                                <div className="flex flex-col gap-1.5">
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {tuneJob.progress.label}
-                                                    </p>
-                                                    <Progress
-                                                        value={jobPercent(
-                                                            tuneJob.progress.current,
-                                                            tuneJob.progress.total,
-                                                        )}
-                                                        className="h-1"
-                                                    />
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        onClick={handleCancelTune}
-                                                    >
-                                                        Cancel tune
-                                                    </Button>
-                                                </div>
-                                            ) : (
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        size="sm"
-                                                        disabled={
-                                                            tuningPresetId !==
-                                                        undefined
-                                                        }
-                                                        onClick={() => {
-                                                            handleTunePreset(
-                                                                preset.id,
-                                                            );
-                                                        }}
-                                                    >
-                                                        Tune nearness
-                                                    </Button>
-                                                    {preset.nearnessTune ? (
-                                                        <>
-                                                            <span className="text-xs text-muted-foreground">
-                                                                Tuned · fitness{" "}
-                                                                {(
-                                                                    preset
-                                                                        .nearnessTune
-                                                                        .fitness *
-                                                                100
-                                                                ).toFixed(0)}
-                                                                % (+
-                                                                {(
-                                                                    (preset
-                                                                        .nearnessTune
-                                                                        .fitness -
-                                                                    preset
-                                                                        .nearnessTune
-                                                                        .baselineFitness) *
-                                                                100
-                                                                ).toFixed(1)}{" "}
-                                                                pp)
-                                                            </span>
-                                                            <Button
-                                                                type="button"
-                                                                variant="ghost"
-                                                                size="sm"
-                                                                disabled={
-                                                                    tuningPresetId !==
-                                                                undefined
-                                                                }
-                                                                onClick={() => {
-                                                                    handleClearTune(
-                                                                        preset.id,
-                                                                    );
-                                                                }}
-                                                            >
-                                                                Clear tune
-                                                            </Button>
-                                                        </>
-                                                    ) : (
-                                                        <span className="text-xs text-muted-foreground">
-                                                            Using global defaults
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
                                     </li>
                                 );
                             })}

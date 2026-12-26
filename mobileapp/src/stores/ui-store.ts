@@ -5,7 +5,6 @@ import type { ImageQualitySort } from "@/lib/image-quality";
 import type { RelativeSort } from "@/lib/relative-sort";
 import type { RotationSort } from "@/lib/rotation-sort";
 import type { ImageSizeSort, TagsUpdatedSort, UploadedAtSort } from "@/lib/sort-files";
-import type { TagFilterFitSort } from "@/lib/tag-filter-fit-sort";
 import type { TagFilterSelection } from "@/lib/tag-filter";
 import {
     deviceViewerSize,
@@ -20,16 +19,17 @@ type NearnessSource = "kit" | "filter";
  * The gallery's session-only reorder. At most one is active; `undefined` is
  * the library's default order.
  *
- * - `tagFilterFit`: CLIP fit to the active tag filter; needs tag clauses.
+ * - `tagFilterFit`: how well photos fit the active tag filter, judged by the
+ *   tag detectors; needs tag clauses.
  * - `relative`: greedy CLIP nearest/farthest-neighbor chain. `seed` picks the
  *   random first tip; `startFileId` (viewer "Set Relative") overrides it while
  *   it is still in the filtered set.
- * - `nearness`: CLIP nearness to seeds matching `filter`, independent of the
- *   gallery filter.
+ * - `nearness`: how likely photos have the tags of `filter`, or how much they
+ *   look like its matches; independent of the gallery filter.
  * - `textMatch`: CLIP match to a typed description; the query lives only in
  *   memory.
- * - `tagCategoryNearness`: CLIP nearness to whichever tag in `category` each
- *   file fits closest; frozen on apply like `nearness`.
+ * - `tagCategoryNearness`: the likeliest tag in `category` on each file; frozen
+ *   on apply like `nearness`.
  */
 export type GalleryOrdering =
     { kind: "viewportFit"; direction: Exclude<ViewportFitSort, "none"> } |
@@ -38,7 +38,7 @@ export type GalleryOrdering =
     { kind: "imageSize"; direction: Exclude<ImageSizeSort, "none"> } |
     { kind: "imageQuality"; direction: Exclude<ImageQualitySort, "none"> } |
     { kind: "rotation"; direction: Exclude<RotationSort, "none"> } |
-    { kind: "tagFilterFit"; direction: Exclude<TagFilterFitSort, "none"> } |
+    { kind: "tagFilterFit"; direction: "best" | "worst" } |
     {
         kind: "relative";
         direction: Exclude<RelativeSort, "none">;
@@ -132,14 +132,8 @@ interface UIState {
     /** Pick a new random start and rebuild the relative chain. */
     reapplyRelativeSort: () => void;
     /**
-     * When kit likeness is on, soft-penalize files closer to other kits.
-     * Session-only; ignored for Filter nearness. Default on.
-     */
-    kitLikenessRivalPenalty: boolean;
-    setKitLikenessRivalPenalty: (enabled: boolean) => void;
-    /**
-     * Kit preset ids omitted from rival penalties and pushed to the bottom
-     * of the Choose kit list. Session-only; still selectable as the active kit.
+     * Kit preset ids left out of the photo counts and pushed to the bottom of
+     * the Choose kit list. Session-only; still selectable as the active kit.
      */
     excludedKitLikenessIds: ReadonlySet<string>;
     toggleKitLikenessExcluded: (presetId: string) => void;
@@ -230,17 +224,6 @@ export const useUIStore = create<UIState>((set) => {
                 };
             });
         },
-        kitLikenessRivalPenalty: true,
-        setKitLikenessRivalPenalty: (enabled: boolean): void => {
-            set((state) => ({
-                kitLikenessRivalPenalty: enabled,
-                // Rebuild frozen kit-likeness order when the toggle changes.
-                ...(state.ordering?.kind === "nearness" &&
-                state.ordering.source === "kit" ?
-                    { nearnessEpoch: state.nearnessEpoch + 1 } :
-                    {}),
-            }));
-        },
         excludedKitLikenessIds: new Set(),
         toggleKitLikenessExcluded: (presetId: string): void => {
             set((state) => {
@@ -250,14 +233,7 @@ export const useUIStore = create<UIState>((set) => {
                 } else {
                     next.add(presetId);
                 }
-                return {
-                    excludedKitLikenessIds: next,
-                    ...(state.ordering?.kind === "nearness" &&
-                    state.ordering.source === "kit" &&
-                    state.kitLikenessRivalPenalty ?
-                        { nearnessEpoch: state.nearnessEpoch + 1 } :
-                        {}),
-                };
+                return { excludedKitLikenessIds: next };
             });
         },
         nearnessEpoch: 0,

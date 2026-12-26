@@ -1,6 +1,7 @@
 import type { EnteFile } from "ente-media/file";
 import { fileCreationTime } from "ente-media/file-metadata";
 import { fileUploadSortTime } from "@/core/metadata";
+import { isEnteVideoFile } from "@/lib/media-kind";
 
 /**
  * Sort key by the file's last edit time, newest first.
@@ -97,4 +98,30 @@ export const sortFilesByScore = (
         return a.file.id - b.file.id;
     });
     return scored.map((entry) => entry.file);
+};
+
+/**
+ * Complete a best-first ranking with the files that could not be ranked: stills
+ * without a CLIP vector by id, then videos.
+ *
+ * @param worstFirst reverse the ranking. Unranked stills then come first, as
+ * they need a look too.
+ */
+export const withUnrankedFiles = (
+    rankedIds: readonly number[],
+    files: readonly EnteFile[],
+    worstFirst: boolean,
+): number[] => {
+    const ranked = new Set(rankedIds);
+    const stillIds: number[] = [];
+    const videoIds: number[] = [];
+    for (const file of files) {
+        if (!ranked.has(file.id)) {
+            (isEnteVideoFile(file) ? videoIds : stillIds).push(file.id);
+        }
+    }
+    stillIds.sort((a, b) => a - b);
+    return worstFirst ?
+        [...stillIds, ...[...rankedIds].reverse(), ...videoIds] :
+        [...rankedIds, ...stillIds, ...videoIds];
 };

@@ -16,6 +16,7 @@ import {
     KIT_EMBEDDING_MODEL_ID,
     l2NormalizeEmbedding,
 } from "@/lib/embedding-vector";
+import { withExternalWeights } from "@/lib/onnx-external-weights";
 import type {
     ClipEmbeddingBatchMode,
     ClipEmbeddingDevice,
@@ -382,6 +383,132 @@ const embedBatchBytes = async (
     };
 };
 
+/** Name under which the text graph refers to the downloaded model file. */
+const TEXT_WEIGHTS_LOCATION = "text_model.weights";
+
+/** The browser cache Transformers.js keeps model files in, if usable. */
+const openModelCache = async (): Promise<Cache | undefined> => {
+    try {
+        return await caches.open("transformers-cache");
+    } catch {
+        return undefined;
+    }
+};
+
+/** The model file from the cache, downloading it into the cache on a miss. */
+const fetchModelFile = async (
+    url: string,
+    cache: Cache | undefined,
+): Promise<Response> => {
+    try {
+        if (cache && !(await cache.match(url))) {
+            await cache.add(url);
+        }
+        const cached = await cache?.match(url);
+        if (cached) {
+            return cached;
+        }
+    } catch (error) {
+        console.warn(
+            `[clip-embedding.worker] model not cached: ${formatUnknownError(error)}`,
+        );
+    }
+    const response = await fetch(url);
+    if (!response.ok) {
+        throw new Error(`text model download failed (${response.status})`);
+    }
+    return response;
+};
+
+/**
+ * Read a response body into one preallocated buffer as it arrives, so the file
+ * is never also held as chunks or a Blob.
+ */
+const readBody = async (response: Response): Promise<Uint8Array> => {
+    const length = Number(response.headers.get("content-length"));
+    if (!length || !response.body) {
+        return new Uint8Array(await response.arrayBuffer());
+    }
+    let bytes = new Uint8Array(length);
+    const reader = response.body.getReader();
+    let offset = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        if (offset + value.length > bytes.length) {
+            // The length of a compressed download is the compressed one.
+            const larger = new Uint8Array((offset + value.length) * 2);
+            larger.set(bytes.subarray(0, offset));
+            bytes = larger;
+        }
+        bytes.set(value, offset);
+        offset += value.length;
+    }
+    if (offset < length) {
+        throw new Error("text model file is incomplete");
+    }
+    return bytes.subarray(0, offset);
+};
+
+/**
+ * Create the text model with its weights as ONNX external data.
+ *
+ * @see [Note: ONNX weights as external data]
+ */
+const loadTextModel = async (): Promise<TextModel> => {
+    const { env, CLIPTextModelWithProjection } = await import(
+        "@huggingface/transformers"
+    );
+    // The URL Transformers.js would request, which is also its cache key.
+    const url = [
+        env.remoteHost.replace(/\/$/, ""),
+        env.remotePathTemplate
+            .replace("{model}", KIT_EMBEDDING_MODEL_ID)
+            .replace("{revision}", MODEL_FILES.revision)
+            .replace(/\/$/, ""),
+        MODEL_FILES.subfolder,
+        "text_model.onnx",
+    ].join("/");
+    const cache = await openModelCache();
+    const weights = await readBody(await fetchModelFile(url, cache));
+    const graph = withExternalWeights(weights, TEXT_WEIGHTS_LOCATION);
+
+    // Transformers.js has no option to pass model bytes, so its custom cache
+    // hands it the small graph in place of the file.
+    const { useCustomCache, customCache } = env;
+    env.useCustomCache = true;
+    env.customCache = {
+        match: async (key: string) =>
+            key === url ?
+                new Response(graph as Uint8Array<ArrayBuffer>) :
+                cache?.match(key),
+        put: async (key: string, response: Response) =>
+            cache?.put(key, response),
+    };
+    try {
+        return (await CLIPTextModelWithProjection.from_pretrained(
+            KIT_EMBEDDING_MODEL_ID,
+            {
+                ...MODEL_FILES,
+                device: "wasm",
+                dtype: TEXT_DTYPE,
+                session_options: {
+                    externalData: [
+                        { path: TEXT_WEIGHTS_LOCATION, data: weights },
+                    ],
+                    // Prepacked copies of the weights raise the peak.
+                    extra: { session: { disable_prepacking: "1" } },
+                },
+            },
+        )) as unknown as TextModel;
+    } finally {
+        env.useCustomCache = useCustomCache;
+        env.customCache = customCache;
+    }
+};
+
 /** Loaded on the first `warm-text` or `embed-text` request; a failed load is retried. */
 let textSessionPromise:
     Promise<{ tokenizer: TextTokenizer; model: TextModel }> | undefined;
@@ -392,18 +519,12 @@ const loadTextSession = (): Promise<{
 }> => {
     textSessionPromise ??= (async () => {
         await configureOrt();
-        const { AutoTokenizer, CLIPTextModelWithProjection } = await import(
-            "@huggingface/transformers"
-        );
+        const { AutoTokenizer } = await import("@huggingface/transformers");
         const tokenizer = (await AutoTokenizer.from_pretrained(
             TOKENIZER_ID,
             { revision: TOKENIZER_REVISION },
         )) as unknown as TextTokenizer;
-        const model = (await CLIPTextModelWithProjection.from_pretrained(
-            KIT_EMBEDDING_MODEL_ID,
-            { ...MODEL_FILES, device: "wasm", dtype: TEXT_DTYPE },
-        )) as unknown as TextModel;
-        return { tokenizer, model };
+        return { tokenizer, model: await loadTextModel() };
     })().catch((error: unknown) => {
         textSessionPromise = undefined;
         throw error;
@@ -460,7 +581,8 @@ const handleWarmText = (id: number): void => {
 
 const handleInit = async (id: number): Promise<void> => {
     try {
-        await getSession();
+        // A batch may already be loading the model.
+        await runSerialised(getSession);
         const done: ClipEmbeddingInitDoneMessage = {
             kind: "init-done",
             id,

@@ -4,7 +4,7 @@ import {
     type SectionState,
 } from "@/components/ScopeFilterMenu";
 import { Button } from "@/components/ui/button";
-import { tagsInCategory } from "@/lib/tag-category-nearness";
+import { tagsInCategory } from "@/lib/tag-types";
 import { useTagStore } from "@/stores/tag-store";
 import { useUIStore } from "@/stores/ui-store";
 

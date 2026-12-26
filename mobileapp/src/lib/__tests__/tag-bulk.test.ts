@@ -42,31 +42,17 @@ describe("tag-presets", () => {
         ]);
     });
 
-    it("presetsFromPersisted drops unversioned nearness tunes", () => {
-        const presets = presetsFromPersisted([
-            {
-                id: "a",
-                name: "Trip",
-                tags: ["vietnam"],
-                nearnessTune: {
-                    genome: {
-                        rivalTau: 0.12,
-                        rivalLambda: 4,
-                        maxMedoids: 3,
-                        minSeparation: 0.08,
-                        useCentroid: 0,
-                    },
-                    fitness: 0.9,
-                    holdoutAuc: 0.8,
-                    holdoutTopK: 0.7,
-                    baselineFitness: 0.6,
-                    tunedAt: 1,
-                    memberCount: 40,
+    it("presetsFromPersisted ignores unknown preset fields", () => {
+        expect(
+            presetsFromPersisted([
+                {
+                    id: "a",
+                    name: "Trip",
+                    tags: ["vietnam"],
+                    nearnessTune: { fitness: 0.9 },
                 },
-            },
-        ] as unknown as PersistedTagPresets);
-        expect(presets).toHaveLength(1);
-        expect(presets[0]?.nearnessTune).toBeUndefined();
+            ] as unknown as PersistedTagPresets),
+        ).toEqual([{ id: "a", name: "Trip", tags: ["vietnam"] }]);
     });
 
     it("normalizePresetTags dedupes", () => {

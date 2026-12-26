@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { countKitPresence, type KitPresenceEstimate } from "@/lib/kit-choice";
 import {
-    countKitPresence,
-    type KitPresenceEstimate,
-} from "@/lib/kit-nearness-margins";
-import { estimateKitPresenceInWorker } from "@/lib/kit-nearness-margins-job";
+    currentDetectorLibrary,
+    estimateKitPresence,
+    kitChoiceOf,
+} from "@/lib/tag-detector-job";
 import type { TagPreset } from "@/lib/tag-presets";
 import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useLibraryStore } from "@/stores/library-store";
@@ -48,14 +49,14 @@ export const useHydrateIndexesForOrdering = (
 };
 
 /**
- * Shown files that fit each kit. Tag probabilities come from the worker;
- * counts are derived here so toggling a kit recounts immediately. Only
- * computed while the menu (where counts show) is open.
+ * Shown files that fit each kit. How likely each file has each tag comes from
+ * the worker; counts are derived here so toggling a kit recounts immediately.
+ * Only computed while they are visible, as tags may have to be learned first.
  */
 export const useKitPresenceCounts = (
     presets: TagPreset[],
     matchingFiles: EnteFile[],
-    menuOpen: boolean,
+    visible: boolean,
 ): ReadonlyMap<string, number> => {
     const allFiles = useLibraryStore((s) => s.allFiles);
     const fileIdsByTag = useTagStore((s) => s.fileIdsByTag);
@@ -71,19 +72,16 @@ export const useKitPresenceCounts = (
         useState<KitPresenceEstimate | null>(null);
 
     useEffect(() => {
-        if (!presets.length || !embeddingHydrated || !menuOpen) {
+        if (!presets.length || !embeddingHydrated || !visible) {
             return;
         }
         let cancelled = false;
         const timer = window.setTimeout(() => {
-            estimateKitPresenceInWorker({
-                kits: presets,
-                libraryFiles: allFiles,
-                viewFiles: matchingFiles,
-                embeddings: useEmbeddingIndexStore.getState().entries,
-                fileIdsByTag,
-                includeInKitNearnessByName,
-            })
+            estimateKitPresence(
+                presets.map(kitChoiceOf),
+                matchingFiles,
+                currentDetectorLibrary(),
+            )
                 .then((estimate) => {
                     if (!cancelled && estimate) {
                         setPresenceEstimate(estimate);
@@ -104,22 +102,22 @@ export const useKitPresenceCounts = (
         fileIdsByTag,
         includeInKitNearnessByName,
         matchingFiles,
-        menuOpen,
+        visible,
         presets,
     ]);
 
     return useMemo((): ReadonlyMap<string, number> => {
-        if (!presets.length || !menuOpen) {
+        if (!presets.length || !visible) {
             return new Map();
         }
         return countKitPresence(
-            presets,
+            presets.map(kitChoiceOf),
             matchingFiles.map((file) => file.id),
             fileIdsByTag,
             (embeddingHydrated ? presenceEstimate : null) ?? {
                 tagNames: [],
-                candidateIds: [],
-                tagProbabilities: new Float32Array(0),
+                fileIds: [],
+                logOdds: new Float32Array(0),
             },
             excludedKitLikenessIds,
         );
@@ -128,7 +126,7 @@ export const useKitPresenceCounts = (
         embeddingHydrated,
         fileIdsByTag,
         matchingFiles,
-        menuOpen,
+        visible,
         presenceEstimate,
         presets,
     ]);

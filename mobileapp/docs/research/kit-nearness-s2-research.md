@@ -10,7 +10,7 @@ Anonymised corpus only (`t_` tag ids, `k_` kit ids). No embeddings, hashes or na
 
 ## Current state
 
-- Passes 1 to 3b and pass 5 are in production (`0.3.119` default genome, `0.3.120` pass-5 margins).
+- Pass 7 (one calibrated detector per tag) is in production since `0.3.245`. It replaced the default genome (passes 1 to 3b), the pass-5 margins, the per-kit tuner and the kit presence estimator. The modules those sections name are gone; their findings still explain the design.
 - Pass 4 was a stepping stone; pass 5 supersedes its scorer. Pass 4's protocol still applies.
 - Pass 6 (tile embeddings) is concluded and negative. Nothing from it should ship.
 - Kit presence (the "kit likeness" list) is a separate question: independent per-kit counts replaced the old winner-takes-all share in `0.3.122`.
@@ -177,6 +177,41 @@ Reserved test: `dual T1max +2` +0.68pp hard AUC (CI +0.29 to +1.04), first-scree
 **Verdict: do not ship.** Tiles at 1/3 of the shortest edge from <= 720 px thumbnails do not recover small-in-frame tags. They add a weak generic second view worth +0.4 to 0.7pp hard AUC and +1.5 to 2pp hard AP at 13 to 18x the scan cost. The only variant with a significant kit-level gain needs every tile vector stored (37 KB/photo, about 1 GB for a 30k library) and in-browser multiple-instance training; the storage-friendly `GM` variant is +0.04pp. The 7pp gap is not a spatial-pooling problem at this input resolution. The pilot code (tile layout, `embed-tiles`, `tileEmbeddings` store, scan job, corpus v4 sidecar, Manage -> Developer controls) is dev-only and off the ranking path; remove it in a housekeeping batch.
 
 **Not tested:** full-resolution tiles (needs the original file; not a PWA-on-mobile workload); 1/2-scale or 2x2 / 3x3 grids (between a null result and +0.5pp at 4 to 9x cost); test-time augmentation over 2 to 3 shifted full-frame crops (ceiling is `GM`'s +0.04 to +0.6pp); a different image model (the only route left for the two weak tags, a different project).
+
+## Pass 7: one calibrated detector per tag (shipped, `0.3.245`)
+
+**Why it was tried.** Five different scorers judged tags: centroid plus rivals (one tag, categories, filter fit), pass-5 margins (kits of two or more tags), mean tag probability (kit list), distances to a kit's own members (Tag Helper) and per-kit tunes. The pass-5 tag models were the strongest part, so this pass uses them for every job.
+
+**Data.** Public photo sets, no user data: MIRFLICKR-25k (24 labels) and COCO val2017 (its 24 or 60 most common labels). Labels stand in for tags, vectors are MobileCLIP2-S2, photos are split 60/40, and kits are the 24 most common tag sets with at least 10 photos. `scripts/model-eval/score-detectors.ts` repeats the main numbers with the app's own code.
+
+**Recipe.** `[Note: Tag detector recipe]` in `src/lib/tag-detectors.ts`. Against the pass-5 tag model:
+- It learns from every tagged photo instead of at most 3,000, with 50 steps instead of 100. Same time, +3 to +4 points.
+- The offset makes the mean chance equal the share of tagged photos, so chances can be shown, compared and multiplied.
+- Tags on fewer than 64 photos also use the CLIP text vector of their name, unless their photos show that the name does not describe them.
+
+**Choosing a kit** (Tag Helper, kit list): the chance of all the kit's tags and none of the other kits' tags, `[Note: Kit choice]` in `src/lib/kit-choice.ts`. **Ordering photos for a kit:** 4 x the smooth weakest tag + 1 x the margin of complete against partial photos, `[Note: Kit ranking score]`. Rivals add nothing on top (+-0.2).
+
+**Results, before -> after:**
+
+| job | metric | MIRFLICKR | COCO, 24 tags |
+| --- | --- | --- | --- |
+| suggest a kit (Tag Helper) | right kit first, % | 42.6 -> 74.5 | 61.3 -> 70.5 |
+| suggest a kit (Tag Helper) | right kit in the top three, % | 75.1 -> 94.9 | 82.7 -> 88.2 |
+| sort by one tag | AP | 64.1 -> 86.9 | 50.4 -> 66.3 |
+| closest tag in a category | AP | 59.2 -> 92.0 | 66.6 -> 77.9 |
+| find wrong tags (worst fit first, 5% wrong) | AP | 16.4 -> 65.1 | 29.9 -> 49.4 |
+| sort by a kit of two or more tags | AP | 72.3 -> 74.1 | 51.2 -> 50.5 |
+
+- With 60 COCO tags the right kit is first for 89.1% and in the top three for 99.2%; kit order 75.3 -> 75.0.
+- The match shown in Tag Helper is a little modest: kits shown at 50 to 70% were right 78 to 94% of the time, at 70 to 90% it was 90 to 99%.
+- Missing tags (a chance of 70% or more for a tag the photo lacks): with 15% of the tags removed, 84% (MIRFLICKR) and 75% (COCO) of the suggestions were right; with 30% removed, 93% and 86%.
+- New kits with 2 / 8 / 32 photos, right kit first: COCO 24 / 40 / 47% with tag names, 12 / 31 / 38% without; MIRFLICKR 16 / 25 / 34% and 4 / 13 / 28%.
+
+**Similar** (`src/lib/similarity-clip.ts`). A pair's distance is divided by how far each photo usually is from its neighbours ranked 2 to 21. That finds 72% of edited copies instead of 55% at the same number of flagged pairs. Only 5 or 10 neighbours break on bursts.
+
+**Dead ends:** SigLIP 2 instead of MobileCLIP2 (+0.5, noise); whitening or another order for the relative sort; tags of photos taken on the same day; dHash or the crop matcher as a second check for Similar; one detector per kit.
+
+**Open:** embedding the whole photo instead of its centre crop was worth about 1 point, but needs a full re-scan and a retrained rotation probe.
 
 ## Kit presence: the "kit likeness" list (shipped, `0.3.122`)
 

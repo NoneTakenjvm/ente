@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 interface KitPickerProps {
     presets: TagPreset[];
     selectedPresetId: string | undefined;
-    /** Kits excluded from rival penalties; listed last but still pickable. */
+    /** Kits left out of the photo counts; listed last but still pickable. */
     excludedIds: ReadonlySet<string>;
     /** Shown files assigned to each kit as closest fit. */
     presenceCountById: ReadonlyMap<string, number>;

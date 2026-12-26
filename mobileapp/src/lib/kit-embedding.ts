@@ -11,8 +11,9 @@ import { registerReset } from "@/lib/session-lifecycle";
  * encrypted chunks via an async write queue (O(batch), not O(library)). Changing
  * {@link KIT_EMBEDDING_MODEL_ID} invalidates the index.
  *
- * Full-library scans are started explicitly from Manage → Settings. Gallery kit
- * nearness only embeds missing seed thumbnails for the selected kit.
+ * Full-library scans are started explicitly from Manage → Settings. Elsewhere
+ * only a few photos are scanned: the examples of a nearness sort and the photos
+ * coming up in Tag Helper.
  *
  * Videos are never embedded (poster thumbnail ≠ content). Candidates come from
  * {@link eligibleImageFiles}; any stale video vectors in {@link existing} are
@@ -22,7 +23,8 @@ import {
     KIT_EMBEDDING_DIMS,
     KIT_EMBEDDING_MODEL_ID,
 } from "@/lib/embedding-vector";
-import { createWorkerClient } from "@/lib/worker-client";
+import { guardTextModel } from "@/lib/text-model-guard";
+import { createWorkerClient, type WorkerClient } from "@/lib/worker-client";
 import { getSessionCacheKey } from "@/lib/cache-key";
 import {
     CLIP_EMBEDDING_BATCH_SIZE_AUTO,
@@ -93,6 +95,12 @@ export const embeddingToNumberArray = (
     vector: ArrayLike<number>,
 ): number[] => (Array.isArray(vector) ? vector : Array.from(vector));
 
+/**
+ * How long a loaded model stays in memory with nothing to do. Terminating its
+ * worker is the only way to get the memory back.
+ */
+const MODEL_IDLE_MS = 120_000;
+
 const thumbnailPrefetchConcurrency = 20;
 /** Flush dirty vectors once this many accumulate. */
 const writeChunkSize = 64;
@@ -108,15 +116,82 @@ let webGpuSkipReason: string | undefined;
 
 let initPromise: Promise<void> | undefined;
 
-const clipWorker = createWorkerClient<
-    ClipEmbeddingInbound,
-    ClipEmbeddingOutbound
->({
-    createWorker: () =>
-        new Worker(
-            new URL("../workers/clip-embedding.worker.ts", import.meta.url),
-        ),
+/** Forget what the vision worker reported once it is gone. */
+const resetWorkerState = (): void => {
+    initPromise = undefined;
+    activeDevice = undefined;
+    activeDtype = undefined;
+    activeBatchMode = undefined;
+    batchFallbackReason = undefined;
+    webGpuSkipReason = undefined;
+};
+
+const createClipWorker = (): Worker =>
+    new Worker(new URL("../workers/clip-embedding.worker.ts", import.meta.url));
+
+type ClipWorkerClient = WorkerClient<ClipEmbeddingInbound, ClipEmbeddingOutbound>;
+
+/** Holds the vision model. */
+const clipWorker: ClipWorkerClient = createWorkerClient({
+    createWorker: createClipWorker,
+    idleMs: MODEL_IDLE_MS,
+    onTerminate: resetWorkerState,
 });
+
+/** Holds the text model, apart so that either model can be freed alone. */
+const textWorker: ClipWorkerClient = createWorkerClient({
+    createWorker: createClipWorker,
+    idleMs: MODEL_IDLE_MS,
+});
+
+/** Requests to one worker that may overlap, see [Note: CLIP models take turns]. */
+interface WorkerTurn {
+    worker: ClipWorkerClient;
+    /** Settles once the turn before is over and its model is freed. */
+    start: Promise<void>;
+    /** Settles once every request of this turn is answered. */
+    end: Promise<void>;
+}
+
+let latestTurn: WorkerTurn = {
+    worker: clipWorker,
+    start: Promise.resolve(),
+    end: Promise.resolve(),
+};
+
+/** Aborted on logout, so that requests still waiting for their turn give up. */
+let session = new AbortController();
+
+/**
+ * Run a request when it is its worker's turn.
+ *
+ * [Note: CLIP models take turns]
+ *
+ * Each model takes hundreds of megabytes, and both at once are more than some
+ * phones give a page. So only requests to the same worker overlap. One to the
+ * other worker waits until they are answered and frees their model first.
+ */
+const inTurn = <T>(
+    worker: ClipWorkerClient,
+    request: () => Promise<T>,
+): Promise<T> => {
+    if (latestTurn.worker !== worker) {
+        const previous = latestTurn;
+        latestTurn = {
+            worker,
+            start: previous.end.then(() => previous.worker.release()),
+            end: Promise.resolve(),
+        };
+    }
+    const turn = latestTurn;
+    const { signal } = session;
+    const reply = turn.start.then(() => {
+        signal.throwIfAborted();
+        return request();
+    });
+    turn.end = Promise.allSettled([turn.end, reply]).then(() => undefined);
+    return reply;
+};
 
 const isCoarsePointerMobile = (): boolean => {
     if (typeof window === "undefined" || !window.matchMedia) {
@@ -160,20 +235,10 @@ export const getKitEmbeddingBatchFallbackReason = (): string | undefined =>
 export const getKitEmbeddingWebGpuSkipReason = (): string | undefined =>
     webGpuSkipReason;
 
-/** Forget what the worker reported, e.g. after it died or was terminated. */
-const resetWorkerState = (): void => {
-    initPromise = undefined;
-    activeDevice = undefined;
-    activeDtype = undefined;
-    activeBatchMode = undefined;
-    batchFallbackReason = undefined;
-    webGpuSkipReason = undefined;
-};
-
 /** Load the model (WASM, then WebGPU upgrade) if it is not already resident. */
 const ensureKitEmbeddingWorkerReady = (): Promise<void> => {
-    initPromise ??= clipWorker
-        .request({ kind: "init" })
+    initPromise ??= inTurn(clipWorker, () =>
+        clipWorker.request({ kind: "init" }))
         .then((reply) => {
             const done = reply as ClipEmbeddingInitDoneMessage;
             if (done.error) {
@@ -208,10 +273,11 @@ const embedBatchInWorker = async (
         fileId: item.fileId,
         bytes: item.bytes.slice(),
     }));
-    const done = (await clipWorker.request(
-        { kind: "embed-batch", items: payload },
-        payload.map((item) => item.bytes.buffer),
-    )) as ClipEmbeddingEmbedBatchDoneMessage;
+    const done = (await inTurn(clipWorker, () =>
+        clipWorker.request(
+            { kind: "embed-batch", items: payload },
+            payload.map((item) => item.bytes.buffer),
+        ))) as ClipEmbeddingEmbedBatchDoneMessage;
     if (done.error) {
         throw new Error(done.error);
     }
@@ -246,16 +312,16 @@ export const embedImagesInWorker = async (
 };
 
 /**
- * Embed a short text prompt with the CLIP text tower, in the CLIP worker.
+ * Embed a short text prompt with the CLIP text tower, in its own worker.
  * The text never leaves the device and is not logged.
  */
 export const embedTextInWorker = async (text: string): Promise<Float32Array> => {
-    const done = (await clipWorker.request({
+    const done = (await requestTextModel({
         kind: "embed-text",
         text,
     })) as ClipEmbeddingEmbedTextDoneMessage;
-    if (done.error || !done.vector) {
-        throw new Error(done.error ?? "embed-text returned no vector");
+    if (!done.vector) {
+        throw new Error("embed-text returned no vector");
     }
     return done.vector;
 };
@@ -265,13 +331,31 @@ export const embedTextInWorker = async (text: string): Promise<Float32Array> => 
  * call doesn't wait for the model download.
  */
 export const warmTextModelInWorker = async (): Promise<void> => {
-    const done = (await clipWorker.request({
-        kind: "warm-text",
-    })) as ClipEmbeddingWarmTextDoneMessage;
-    if (done.error) {
-        throw new Error(done.error);
-    }
+    await requestTextModel({ kind: "warm-text" });
 };
+
+/** Free the text model's memory once nothing is using it. */
+export const releaseTextModel = (): void => {
+    textWorker.release();
+};
+
+const requestTextModel = (
+    message:
+        | { kind: "embed-text"; text: string } |
+        { kind: "warm-text" },
+): Promise<
+    ClipEmbeddingEmbedTextDoneMessage | ClipEmbeddingWarmTextDoneMessage
+> =>
+    inTurn(textWorker, () =>
+        guardTextModel(async () => {
+            const done = (await textWorker.request(message)) as
+                ClipEmbeddingEmbedTextDoneMessage |
+                ClipEmbeddingWarmTextDoneMessage;
+            if (done.error) {
+                throw new Error(done.error);
+            }
+            return done;
+        }));
 
 const emptyMeta = (): PersistedEmbeddingMeta => ({
     version: 2,
@@ -609,10 +693,13 @@ export const runKitEmbeddingJob = async (
     return entries;
 };
 
-/** Tear down the CLIP worker (e.g. on logout). Safe to call when unused. */
-const terminateKitEmbeddingWorker = (): void => {
-    clipWorker.terminate(new Error("CLIP worker terminated"));
-    resetWorkerState();
+/** Tear down the CLIP workers (e.g. on logout). Safe to call when unused. */
+const terminateKitEmbeddingWorkers = (): void => {
+    const reason = new Error("CLIP worker terminated");
+    session.abort(reason);
+    session = new AbortController();
+    clipWorker.terminate(reason);
+    textWorker.terminate(reason);
 };
 
-registerReset(terminateKitEmbeddingWorker);
+registerReset(terminateKitEmbeddingWorkers);

@@ -21,14 +21,15 @@ import {
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { eligibleImageFiles } from "@/lib/job-utils";
 import { runKitEmbeddingJob } from "@/lib/kit-embedding";
+import { currentDetectorLibrary, loadTagDetectors } from "@/lib/tag-detector-job";
+import type { TagDetector } from "@/lib/tag-detectors";
 import {
-    buildKitFitModels,
     isFileUntagged,
+    listHelperKits,
     listUntaggedImageIds,
     rankKitsForImage,
-    TAG_HELPER_MIN_MEMBERS,
+    type HelperKit,
     type KitFit,
-    type KitFitModel,
 } from "@/lib/tag-helper-fit";
 import type { TagPreset } from "@/lib/tag-presets";
 import { addTagNames, removeTagNames, type TagMutator } from "@/lib/tag-writes";
@@ -50,16 +51,11 @@ interface UntaggedPhoto {
     queueIndex: number;
 }
 
-interface KitRow {
-    fit: KitFit;
-    /** The kit has fewer than {@link TAG_HELPER_MIN_MEMBERS} photos. */
-    isNew: boolean;
-}
-
-interface BuiltKits {
-    /** The presets these models were built from; stale once presets change. */
+interface PreparedKits {
+    /** The presets these were made from; stale once presets change. */
     presets: readonly TagPreset[];
-    models: KitFitModel[];
+    kits: HelperKit[];
+    detectorByTag: ReadonlyMap<string, TagDetector>;
 }
 
 /** Photos after the current one that also get a CLIP vector ahead of time. */
@@ -68,6 +64,8 @@ const PREFETCH_AHEAD_COUNT = 12;
 const PREFETCH_BATCH_SIZE = 4;
 /** Horizontal drag, in px, that commits a skip (left) or a back (right). */
 const SWIPE_COMMIT_PX = 64;
+/** Kits on fewer photos than this say "new" instead of a match. */
+const MIN_MEMBERS_FOR_MATCH = 5;
 /** Kits 1 to 9 have keyboard shortcuts on desktop. */
 const SHORTCUT_KIT_COUNT = 9;
 
@@ -112,12 +110,9 @@ export function ManageTagHelperPanel(): JSX.Element {
     const [logOpen, setLogOpen] = useState<boolean>(false);
     const [otherTagsOpen, setOtherTagsOpen] = useState<boolean>(false);
     const [otherTagDraft, setOtherTagDraft] = useState<string[]>([]);
-    const [builtKits, setBuiltKits] = useState<BuiltKits | undefined>(
+    const [preparedKits, setPreparedKits] = useState<PreparedKits | undefined>(
         undefined,
     );
-    const [kitProgress, setKitProgress] = useState<
-        { done: number; total: number } | undefined
-    >(undefined);
     /** Bumped when a background scan ends, so the next window is checked. */
     const [embeddingRound, setEmbeddingRound] = useState<number>(0);
     /** Photos whose scan gave no vector; not retried while the panel is open. */
@@ -155,33 +150,27 @@ export function ManageTagHelperPanel(): JSX.Element {
         currentFileId !== undefined && failedEmbeddingIds.has(currentFileId);
     /** The photo is still being scanned: kits would reorder under the finger, so they wait. */
     const scoringPending = currentVector === undefined && !currentScanFailed;
-    const kitModels =
-        builtKits?.presets === presets ? builtKits.models : undefined;
+    const readyKits =
+        preparedKits?.presets === presets ? preparedKits : undefined;
 
-    const kitRows = useMemo((): KitRow[] => {
-        if (!kitModels) {
-            return [];
-        }
-        const memberCountById = new Map<string, number>(
-            kitModels.map((model): [string, number] => [
-                model.preset.id,
-                model.memberCount,
-            ]),
-        );
-        return rankKitsForImage(currentVector, kitModels).map((fit) => ({
-            fit,
-            isNew:
-                (memberCountById.get(fit.preset.id) ?? 0) <
-                TAG_HELPER_MIN_MEMBERS,
-        }));
-    }, [currentVector, kitModels]);
+    const kitFits = useMemo(
+        (): KitFit[] =>
+            readyKits ?
+                rankKitsForImage(
+                    currentVector,
+                    readyKits.kits,
+                    readyKits.detectorByTag,
+                ) :
+                [],
+        [currentVector, readyKits],
+    );
 
     const taggedCount = steps.filter((step) => step.kind === "tagged").length;
     const skippedCount = steps.length - taggedCount;
     const showUnscoredHint =
         currentVector !== undefined &&
-        kitRows.length > 0 &&
-        kitRows.every((row) => row.fit.distance === Infinity);
+        kitFits.length > 0 &&
+        kitFits.every((fit) => fit.match === undefined);
 
     useEffect(() => {
         if (useTagHelperStore.getState().queue === undefined) {
@@ -193,32 +182,32 @@ export function ManageTagHelperPanel(): JSX.Element {
         if (!embeddingHydrated) {
             return;
         }
-        const controller = new AbortController();
-        const { allFiles: libraryFiles } = useLibraryStore.getState();
-        const { fileIdsByTag } = useTagStore.getState();
-        const { entries } = useEmbeddingIndexStore.getState();
-        buildKitFitModels(presets, libraryFiles, fileIdsByTag, entries, {
-            signal: controller.signal,
-            onProgress: (done, total) => {
-                setKitProgress({ done, total });
-            },
-        })
-            .then((models) => {
-                setBuiltKits({ presets, models });
-            })
+        let superseded = false;
+        const library = currentDetectorLibrary();
+        const kits = listHelperKits(presets, library);
+        loadTagDetectors(
+            kits.flatMap((kit) => kit.tags),
+            library,
+        )
             .catch((error: unknown) => {
-                if (!isAbortError(error)) {
-                    console.warn("[tag-helper] could not prepare kits");
+                console.warn("[tag-helper] could not learn tags", error);
+                return new Map<string, TagDetector>();
+            })
+            .then((detectorByTag) => {
+                if (!superseded) {
+                    setPreparedKits({ presets, kits, detectorByTag });
                 }
             });
         return (): void => {
-            controller.abort();
+            superseded = true;
         };
     }, [presets, embeddingHydrated]);
 
     // Embed the current photo and the next few untagged ones, one job at a time.
+    // Waits for the kits: preparing them may need the text model, which cannot
+    // be in memory together with the vision model.
     useEffect(() => {
-        if (!embeddingHydrated || embeddingJobRunning) {
+        if (!readyKits || embeddingJobRunning) {
             return;
         }
         const entries = embeddingEntries;
@@ -272,7 +261,7 @@ export function ManageTagHelperPanel(): JSX.Element {
                 setEmbeddingRound((round) => round + 1);
             });
     }, [
-        embeddingHydrated,
+        readyKits,
         upcoming,
         currentFileId,
         failedEmbeddingIds,
@@ -380,11 +369,11 @@ export function ManageTagHelperPanel(): JSX.Element {
                 return;
             }
             if (/^[1-9]$/.test(event.key)) {
-                const row = scoringPending ?
+                const fit = scoringPending ?
                     undefined :
-                    kitRows[Number(event.key) - 1];
-                if (row) {
-                    tagCurrentPhoto(row.fit.preset.name, row.fit.preset.tags);
+                    kitFits[Number(event.key) - 1];
+                if (fit) {
+                    tagCurrentPhoto(fit.preset.name, fit.preset.tags);
                 }
                 return;
             }
@@ -443,12 +432,10 @@ export function ManageTagHelperPanel(): JSX.Element {
                 </p>
             );
         }
-        if (!kitModels) {
+        if (!readyKits) {
             return (
                 <p className="px-1 py-2 text-sm text-muted-foreground">
-                    Preparing kits
-                    {kitProgress ? ` ${kitProgress.done} / ${kitProgress.total}` : ""}
-                    …
+                    Preparing kits…
                 </p>
             );
         }
@@ -466,14 +453,14 @@ export function ManageTagHelperPanel(): JSX.Element {
                 ) : null}
                 {showUnscoredHint ? (
                     <p className="px-1 text-xs text-muted-foreground">
-                        Run Manage → Settings → Scan CLIP embeddings for better
-                        suggestions.
+                        Tag a few photos, or run Manage → Settings → Scan CLIP
+                        embeddings, to get suggestions.
                     </p>
                 ) : null}
-                {kitRows.map((row, index) => (
+                {kitFits.map((fit, index) => (
                     <KitButton
-                        key={row.fit.preset.id}
-                        row={row}
+                        key={fit.id}
+                        fit={fit}
                         shortcut={
                             !isCoarsePointer && index < SHORTCUT_KIT_COUNT ?
                                 index + 1 :
@@ -482,7 +469,7 @@ export function ManageTagHelperPanel(): JSX.Element {
                         highlighted={index === 0 && currentVector !== undefined}
                         disabled={scoringPending}
                         onPick={() => {
-                            tagCurrentPhoto(row.fit.preset.name, row.fit.preset.tags);
+                            tagCurrentPhoto(fit.preset.name, fit.preset.tags);
                         }}
                     />
                 ))}
@@ -691,22 +678,22 @@ function SwipePhoto({
 
 /** One kit as a full-width tap target, with its match on the right. */
 function KitButton({
-    row,
+    fit,
     shortcut,
     highlighted,
     disabled,
     onPick,
 }: {
-    row: KitRow;
+    fit: KitFit;
     /** Desktop keyboard key (1 to 9) for this kit. */
     shortcut: number | undefined;
     highlighted: boolean;
     disabled: boolean;
     onPick: () => void;
 }): JSX.Element {
-    const { preset } = row.fit;
+    const { preset } = fit;
     const tagsLabel = preset.tags.join(", ");
-    const match = kitMatchLabel(row);
+    const match = kitMatchLabel(fit);
     return (
         <Button
             type="button"
@@ -772,19 +759,13 @@ const buildQueueFromLibrary = (): number[] =>
         useTagStore.getState().typeConfig.includeInEffectsPresenceByName,
     );
 
-/** The match shown on a kit row: "new" for small kits, nothing when unscored. */
-const kitMatchLabel = (row: KitRow): string | undefined => {
-    if (row.isNew) {
+/** The match shown on a kit: "new" for small kits, nothing when unscored. */
+const kitMatchLabel = ({ match, memberCount }: KitFit): string | undefined => {
+    if (memberCount < MIN_MEMBERS_FOR_MATCH) {
         return "new";
     }
-    if (row.fit.match === undefined) {
-        return undefined;
-    }
-    return `${Math.round(row.fit.match * 100)}%`;
+    return match === undefined ? undefined : `${Math.round(match * 100)}%`;
 };
-
-const isAbortError = (error: unknown): boolean =>
-    error instanceof Error && error.name === "AbortError";
 
 /** Keyboard shortcuts stay out of the way while the user types. */
 const isTypingTarget = (target: EventTarget | null): boolean =>

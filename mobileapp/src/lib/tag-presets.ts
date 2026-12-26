@@ -12,10 +12,6 @@ import {
     type TagFilterSelection,
 } from "@/lib/tag-filter";
 import { areAllTagsIncludedInKitNearness } from "@/lib/tag-types";
-import {
-    parseKitNearnessTuneResult,
-    type KitNearnessTuneResult,
-} from "@/lib/kit-nearness-embedding-genome";
 import { isFileArchivedLocally } from "@/lib/visibility-outbox";
 import type { EnteFile } from "ente-media/file";
 
@@ -23,8 +19,6 @@ export interface TagPreset {
     id: string;
     name: string;
     tags: string[];
-    /** Optional per-kit CLIP nearness tune (only when it beats the global default). */
-    nearnessTune?: KitNearnessTuneResult;
 }
 
 export type PersistedTagPresets = TagPreset[];
@@ -102,14 +96,13 @@ export const tagSetsEqual = (left: readonly string[], right: readonly string[]):
 };
 
 /**
- * When a nearness filter is exactly one kit (flat AND includes, no scopes /
- * excludes), return that preset so competitive rival ranking can apply.
- * Otherwise `undefined` — use plain medoid min-distance (no rival penalty).
+ * The tags a filter requires when it is exactly "has all of these tags" (one
+ * kit, or a flat AND of included tags, no scopes or excludes); otherwise
+ * undefined.
  */
-export const matchNearnessFilterToKitPreset = (
+export const requiredTagsOfFilter = (
     filter: TagFilterSelection,
-    presets: readonly TagPreset[],
-): TagPreset | undefined => {
+): string[] | undefined => {
     if (
         filter.tagScope !== "all" ||
         filter.favoritesScope !== "all" ||
@@ -131,18 +124,7 @@ export const matchNearnessFilterToKitPreset = (
         isTagFilterKit(filter.root.children[0])
     ) {
         const kit = filter.root.children[0];
-        if (kit.mode !== "include") {
-            return undefined;
-        }
-        if (kit.presetId) {
-            const byId = presets.find((preset) => preset.id === kit.presetId);
-            if (byId) {
-                return byId;
-            }
-        }
-        const matches = presets.filter((preset) =>
-            tagSetsEqual(preset.tags, kit.tags));
-        return matches.length === 1 ? matches[0] : undefined;
+        return kit.mode === "include" ? [...kit.tags] : undefined;
     }
     const includes: string[] = [];
     for (const child of filter.root.children) {
@@ -154,11 +136,30 @@ export const matchNearnessFilterToKitPreset = (
         }
         includes.push(child.tag);
     }
-    if (!includes.length) {
+    return includes.length ? includes : undefined;
+};
+
+/**
+ * The preset a filter selects: the kit unit's `presetId` if it exists, else the
+ * single preset whose tags equal {@link requiredTagsOfFilter}, else undefined.
+ */
+export const matchNearnessFilterToKitPreset = (
+    filter: TagFilterSelection,
+    presets: readonly TagPreset[],
+): TagPreset | undefined => {
+    const tags = requiredTagsOfFilter(filter);
+    if (!tags) {
         return undefined;
     }
+    const [first] = filter.root.children;
+    if (first && isTagFilterKit(first) && first.presetId) {
+        const byId = presets.find((preset) => preset.id === first.presetId);
+        if (byId) {
+            return byId;
+        }
+    }
     const matches = presets.filter((preset) =>
-        tagSetsEqual(preset.tags, includes));
+        tagSetsEqual(preset.tags, tags));
     return matches.length === 1 ? matches[0] : undefined;
 };
 
@@ -409,27 +410,14 @@ export const presetsFromPersisted = (
         if (!id || !name || tags.length === 0) {
             continue;
         }
-        const nearnessTune = parseKitNearnessTuneResult(
-            (entry as { nearnessTune?: unknown }).nearnessTune,
-        );
-        const preset: TagPreset = { id, name, tags };
-        if (nearnessTune) {
-            preset.nearnessTune = nearnessTune;
-        }
-        result.push(preset);
+        result.push({ id, name, tags });
     }
     return result;
 };
 
 export const presetsToPersisted = (presets: TagPreset[]): PersistedTagPresets =>
-    presets.map((preset) => {
-        const row: TagPreset = {
-            id: preset.id,
-            name: preset.name,
-            tags: [...preset.tags],
-        };
-        if (preset.nearnessTune) {
-            row.nearnessTune = preset.nearnessTune;
-        }
-        return row;
-    });
+    presets.map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        tags: [...preset.tags],
+    }));
