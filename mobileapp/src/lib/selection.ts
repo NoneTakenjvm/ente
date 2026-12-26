@@ -8,9 +8,11 @@ import {
 } from "@/lib/crop-draft";
 import { fileAspectRatio } from "@/lib/file-aspect-ratio";
 import { confirmDiscardPendingRotations } from "@/lib/rotate-draft";
-import { bulkAddTags } from "@/lib/tag-bulk-actions";
+import { bulkAddTags, bulkRemoveTags } from "@/lib/tag-bulk-actions";
+import { extractTags } from "@/lib/tags";
 import { viewportTargetAspectRatio } from "@/lib/viewport-fit";
 import { isBatchApplying } from "@/stores/batch-apply-store";
+import { useLibraryStore } from "@/stores/library-store";
 import {
     useSelectionStore,
     type SelectionMode,
@@ -53,7 +55,7 @@ interface BuildMediaGridSelectionArgs {
 
 /**
  * Grid tap/drag behaviour for selection, stamp, quick-rotate, or quick-crop tools.
- * Stamp applies tags only (no checkmarks); rotate drafts +90° and crop drafts a
+ * Stamp toggles its tags on the file (no checkmarks); rotate drafts +90° and crop drafts a
  * viewport-aspect box (tap only).
  */
 export function buildMediaGridSelection(
@@ -123,7 +125,23 @@ export function buildMediaGridSelection(
                     toast.message("Pick tags or a kit first");
                     return;
                 }
-                void bulkAddTags([file.id], tags);
+                // The cell can hand over an older copy of the file.
+                const latest =
+                    useLibraryStore.getState().getFileById(file.id) ?? file;
+                const current = extractTags(latest);
+                const session = useSelectionStore.getState();
+                session.recordStampOriginal(file.id, current);
+                // Remove only when the whole stamp is on; else complete it.
+                if (!tags.every((tag) => current.includes(tag))) {
+                    void bulkAddTags([file.id], tags);
+                    return;
+                }
+                // Undoing this session's stamp leaves tags it already had.
+                const original = useSelectionStore
+                    .getState()
+                    .stampOriginals.get(file.id);
+                const added = tags.filter((tag) => !original?.includes(tag));
+                void bulkRemoveTags([file.id], added.length ? added : tags);
             },
             // Tap-only: marquee must not bulk-stamp tags.
             onSelectMany: undefined,

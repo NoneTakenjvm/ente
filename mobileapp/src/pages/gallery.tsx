@@ -12,6 +12,7 @@ import { useLibraryBootstrap } from "@/hooks/use-library-bootstrap";
 import { useLibraryFiles } from "@/hooks/use-library-files";
 import { useLibraryLoading } from "@/hooks/use-library-loading";
 import { useMediaDisplayPipeline } from "@/hooks/use-media-display-pipeline";
+import { useStampHeldFiles } from "@/hooks/use-stamp-session";
 import { groupFilesByDay } from "@/lib/date-sections";
 import { fileEditSortTime } from "@/lib/sort-files";
 import { useSessionStore } from "@/stores/session-store";
@@ -118,6 +119,8 @@ function GalleryMediaBody(): JSX.Element {
         clearNearnessOnUnmount: true,
     });
 
+    const shownFiles = useStampHeldFiles(displayFiles, libraryFiles, tagFilter);
+
     const showFullPageLoader = useLibraryLoading(
         initialLoadDone,
         displayFiles.length,
@@ -128,16 +131,16 @@ function GalleryMediaBody(): JSX.Element {
     // Date headers only when the grid is in date order; other orderings stay flat.
     const sections = useMemo(() => {
         if (ordering?.kind === "uploadedAt") {
-            return groupFilesByDay(displayFiles, fileUploadSortTime);
+            return groupFilesByDay(shownFiles, fileUploadSortTime);
         }
         if (ordering !== undefined) {
             return undefined;
         }
         return groupFilesByDay(
-            displayFiles,
+            shownFiles,
             gallerySortBy === "edited" ? fileEditSortTime : fileUploadSortTime,
         );
-    }, [displayFiles, gallerySortBy, ordering]);
+    }, [shownFiles, gallerySortBy, ordering]);
 
     return (
         <>
@@ -146,7 +149,7 @@ function GalleryMediaBody(): JSX.Element {
                 matchingFiles={filteredFiles}
             />
             <FilteredMediaView
-                files={displayFiles}
+                files={shownFiles}
                 loading={showFullPageLoader}
                 sections={sections}
             />

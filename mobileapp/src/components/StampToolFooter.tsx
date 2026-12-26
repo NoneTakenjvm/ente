@@ -225,7 +225,7 @@ export function StampToolFooter(): JSX.Element | null {
                 appliedTags={stampTags}
                 knownTags={knownTags}
                 pinnedTags={pinnedTags}
-                batchSelectionHint="Choose tags, then tap photos to stamp them on."
+                batchSelectionHint="Choose tags, then tap photos to stamp them on or off."
                 onOpenChange={(open) => {
                     setStampSheetOpen(open);
                 }}

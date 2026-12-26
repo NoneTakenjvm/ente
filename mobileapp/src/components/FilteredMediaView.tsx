@@ -15,6 +15,7 @@ import { StampToolFooter } from "@/components/StampToolFooter";
 import { ThumbnailGrid } from "@/components/ThumbnailGrid";
 import { useMediaGridSelection } from "@/hooks/use-media-grid-selection";
 import { useRotationSuggestions } from "@/hooks/use-rotation-suggestions";
+import { useStampChangedIds } from "@/hooks/use-stamp-session";
 import { SELECTION_FOOTER_INSET_PX } from "@/lib/selection";
 import type { GridSection } from "@/lib/date-sections";
 import { useSelectionStore } from "@/stores/selection-store";
@@ -36,7 +37,7 @@ interface FilteredMediaViewProps {
     albumCoverFileId?: number;
     onSetAlbumCover?: (fileId: number) => void;
     sections?: readonly GridSection[];
-    /** Files to outline as edited. */
+    /** Files to outline as edited, besides those the stamp tool changed. */
     changedIds?: ReadonlySet<number>;
     /** Scrolls with the grid, below the last row. */
     footer?: ReactNode;
@@ -85,6 +86,12 @@ export function FilteredMediaView({
     const gridSelection = useMediaGridSelection();
     useRotationSuggestions(files);
 
+    const stampChanged = useStampChangedIds();
+    const markedIds = useMemo(
+        () => new Set([...(changedIds ?? []), ...stampChanged]),
+        [changedIds, stampChanged],
+    );
+
     const toolActive = mode !== "none";
     const footerInsetPx = toolActive ? SELECTION_FOOTER_INSET_PX : 0;
 
@@ -117,7 +124,7 @@ export function FilteredMediaView({
                 onOpenFile={toolActive ? undefined : handleOpenFile}
                 selection={gridSelection}
                 sections={sections}
-                changedIds={changedIds}
+                changedIds={markedIds}
                 footer={footer}
                 followFocusRequests
                 footerInsetPx={footerInsetPx}

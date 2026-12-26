@@ -1,4 +1,4 @@
-import { useMemo, type JSX } from "react";
+import { useEffect, useMemo, type JSX } from "react";
 import { ChevronRight, CopyCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { FilteredMediaView } from "@/components/FilteredMediaView";
@@ -17,13 +17,16 @@ import {
     useChangedJobFileIds,
     useRemainingJobFiles,
 } from "@/hooks/use-media-jobs";
+import { useStampChangedIds } from "@/hooks/use-stamp-session";
 import { plural } from "@/lib/format";
 import type { MediaJob } from "@/lib/media-jobs";
 import { confirmDiscardToolDrafts } from "@/lib/selection";
+import { tagSetsEqual } from "@/lib/tag-presets";
 import type { EnteFile } from "ente-media/file";
 import { useMediaJobStore } from "@/stores/media-job-store";
 import { useSelectionStore } from "@/stores/selection-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useUIStore } from "@/stores/ui-store";
 
 /** Drop the active tool with its drafts; the stamp tool carries over to the next batch. */
@@ -32,6 +35,18 @@ const exitBatchTools = (): void => {
     if (mode !== "none" && mode !== "stamp") {
         setMode("none");
     }
+};
+
+/** Turn the stamp tool on with `tags`, on the Kit tab when they form a kit. */
+const enableStamp = (tags: string[]): void => {
+    const isKit = useTagSpeedStore
+        .getState()
+        .presets.some((preset) => tagSetsEqual(tags, preset.tags));
+    const { setStampPickMode, setStampTags, setMode } =
+        useSelectionStore.getState();
+    setStampPickMode(isKit ? "kit" : "tag");
+    setStampTags(tags);
+    setMode("stamp");
 };
 
 /**
@@ -63,10 +78,24 @@ export function JobMediaView({ job }: { job: MediaJob }): JSX.Element {
     }, [batchFileIds, libraryFiles]);
 
     const changedIds = useChangedJobFileIds(job, batchFiles);
+    const stampChanged = useStampChangedIds();
+    const changedCount = batchFiles.filter(
+        (file) => changedIds.has(file.id) || stampChanged.has(file.id),
+    ).length;
 
     const jobs = useMemo(() => [job], [job]);
     const remaining = useRemainingJobFiles(jobs, libraryFiles).get(job.id) ?? [];
     const batchOpen = batchFileIds.length > 0;
+
+    // Once per visit, when a batch is first on screen; closing the stamp tool
+    // is not undone by the following batches. Keyed by content so a synced copy
+    // of the job does not turn it back on.
+    const stampKey = job.stampTags?.join("\n") ?? "";
+    useEffect(() => {
+        if (batchOpen && stampKey) {
+            enableStamp(stampKey.split("\n"));
+        }
+    }, [batchOpen, stampKey]);
 
     const handleNextBatch = (): void => {
         if (!confirmDiscardToolDrafts()) {
@@ -111,7 +140,7 @@ export function JobMediaView({ job }: { job: MediaJob }): JSX.Element {
                     <p className="truncate text-xs text-muted-foreground">
                         {[
                             batchOpen && `${batchFiles.length} in batch`,
-                            changedIds.size > 0 && `${changedIds.size} changed`,
+                            changedCount > 0 && `${changedCount} changed`,
                             remainingLabel,
                         ]
                             .filter(Boolean)

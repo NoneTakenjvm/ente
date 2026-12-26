@@ -485,7 +485,7 @@ const rewriteTags = (
         tagsForFile(file, mutator));
     useTagSpeedStore.getState().rewritePresetTags(sourceNames, mutator);
     useAlbumStore.getState().rewriteAlbumTags(sourceNames, rewriteTree);
-    useMediaJobStore.getState().rewriteJobTags(sourceNames, rewriteTree);
+    useMediaJobStore.getState().rewriteJobTags(sourceNames, rewriteTree, mutator);
 
     return queueTagMutation(files, mutator, { wait: true, onProgress });
 };

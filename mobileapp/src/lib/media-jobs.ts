@@ -27,6 +27,8 @@ export interface MediaJob {
     id: string;
     name: string;
     query: PersistedTagFilterSelection;
+    /** Tags the stamp tool starts with when the job is opened. */
+    stampTags?: string[];
     /** The batch being worked on; empty before the first and after the last. */
     batchFileIds: number[];
     /** Files from finished batches, see {@link packFileIds}. */
@@ -71,23 +73,26 @@ const mergeMediaJob = (current: MediaJob, incoming: MediaJob): MediaJob => ({
 export const createMediaJob = (
     name: string,
     query: TagFilterSelection,
+    stampTags: string[] = [],
 ): MediaJob => ({
     id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     name: name.trim(),
     query: serializeTagFilter(query),
+    stampTags,
     batchFileIds: [],
     doneFileIds: "",
     updatedAt: Date.now(),
 });
 
 /**
- * Rename a job or change its filter. A new filter also drops the current
+ * Rename a job or change its filter or default stamp. A new filter also drops the current
  * batch, which was drawn with the old one; its files are not marked done.
  */
 export const editMediaJob = (
     job: MediaJob,
     name: string,
     query: TagFilterSelection,
+    stampTags: string[] = [],
 ): MediaJob => {
     const nextQuery = serializeTagFilter(query);
     const queryChanged =
@@ -97,6 +102,7 @@ export const editMediaJob = (
         ...job,
         name: name.trim(),
         query: nextQuery,
+        stampTags,
         batchFileIds: queryChanged ? [] : job.batchFileIds,
     };
 };

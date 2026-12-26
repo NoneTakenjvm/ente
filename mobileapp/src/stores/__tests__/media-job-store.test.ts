@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { unpackFileIds } from "@/lib/packed-file-ids";
 import { renameTagInTree } from "@/lib/tag-filter-mutations";
 import { emptyTagFilter } from "@/lib/tag-filter";
+import { replaceTagName } from "@/lib/tag-writes";
 import { useMediaJobStore } from "@/stores/media-job-store";
 import { andRoot, includeClause } from "@/test-utils/fixtures";
 
@@ -47,10 +48,25 @@ describe("useMediaJobStore", () => {
         expect(onlyJob().batchFileIds).toEqual([1]);
     });
 
+    it("renames tags in the default stamp", () => {
+        const job = onlyJob();
+        store().editJob(job.id, "Holiday", emptyTagFilter(), ["x", "y"]);
+        store().rewriteJobTags(
+            ["x"],
+            (root) => root,
+            (tags) => replaceTagName(tags, "x", "z"),
+        );
+        expect(onlyJob().stampTags).toEqual(["z", "y"]);
+    });
+
     it("saves only when a job changed", () => {
         store().replaceFile(98, 99);
         expect(enqueuePatch).not.toHaveBeenCalled();
-        store().rewriteJobTags(["a"], (root) => renameTagInTree(root, "a", "b"));
+        store().rewriteJobTags(
+            ["a"],
+            (root) => renameTagInTree(root, "a", "b"),
+            (tags) => replaceTagName(tags, "a", "b"),
+        );
         expect(enqueuePatch).toHaveBeenCalledTimes(1);
         expect(onlyJob().query.root.children).toEqual([
             { kind: "clause", tag: "b", mode: "include" },

@@ -3,6 +3,7 @@ import type { NormalizedCropRect, PendingCrop } from "@/lib/crop-draft";
 import type { RotationDegrees } from "@/lib/rotate";
 import { nextPendingRotation } from "@/lib/rotate-draft";
 import { registerReset } from "@/lib/session-lifecycle";
+import type { StampOriginals } from "@/lib/stamp-session";
 
 /** How the stamp tool picks what to apply: a whole kit, or individual tags. */
 export type StampPickMode = "kit" | "tag";
@@ -18,6 +19,10 @@ interface SelectionState {
     stampPickMode: StampPickMode;
     /** Tag picker sheet for the stamp tool (opened on enter when empty in tag mode). */
     stampSheetOpen: boolean;
+    /** See [Note: stamp session]. */
+    stampOriginals: StampOriginals;
+    /** Remember a file's tags before its first stamp tap of the session. */
+    recordStampOriginal: (fileId: number, tags: string[]) => void;
     /** Pending clockwise degrees per file id (omitted when 0°). */
     pendingRotations: Record<number, RotationDegrees>;
     /** Draft crop box per file id. */
@@ -56,6 +61,7 @@ const initialState = {
     stampTags: [] as string[],
     stampPickMode: "kit" as StampPickMode,
     stampSheetOpen: false,
+    stampOriginals: new Map() as StampOriginals,
     pendingRotations: {} as Record<number, RotationDegrees>,
     pendingCrops: {} as Record<number, PendingCrop>,
 };
@@ -64,9 +70,13 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
     ...initialState,
 
     setMode: (mode: SelectionMode): void => {
-        const { selectedIds, stampTags, stampPickMode } = get();
+        const { selectedIds, stampTags, stampPickMode, stampOriginals } = get();
         set({
             mode,
+            stampOriginals:
+                mode === "stamp" && get().mode === "stamp" ?
+                    stampOriginals :
+                    initialState.stampOriginals,
             selectedIds: mode === "select" ? selectedIds : [],
             stampSheetOpen:
                 mode === "stamp" &&
@@ -75,6 +85,13 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
             pendingRotations: {},
             pendingCrops: {},
         });
+    },
+
+    recordStampOriginal: (fileId, tags): void => {
+        const { stampOriginals } = get();
+        if (!stampOriginals.has(fileId)) {
+            set({ stampOriginals: new Map(stampOriginals).set(fileId, tags) });
+        }
     },
 
     toggle: (fileId: number): void => {

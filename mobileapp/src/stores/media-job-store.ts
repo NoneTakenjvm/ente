@@ -12,14 +12,24 @@ import {
 import { enqueueOrganizerConfigPatch } from "@/lib/organizer-config-save-queue";
 import { registerReset } from "@/lib/session-lifecycle";
 import type { TagFilterGroup, TagFilterSelection } from "@/lib/tag-filter";
+import { applyTagMutator, type TagMutator } from "@/lib/tag-writes";
 
 interface MediaJobState {
     records: MediaJobRecords;
     /** Job open in the gallery (session only). */
     activeJobId: string | undefined;
     hydrateFromOrganizerConfig: (records: MediaJobRecords | undefined) => void;
-    createJob: (name: string, query: TagFilterSelection) => void;
-    editJob: (id: string, name: string, query: TagFilterSelection) => void;
+    createJob: (
+        name: string,
+        query: TagFilterSelection,
+        stampTags?: string[],
+    ) => void;
+    editJob: (
+        id: string,
+        name: string,
+        query: TagFilterSelection,
+        stampTags?: string[],
+    ) => void;
     deleteJob: (id: string) => void;
     openJob: (id: string) => void;
     closeJob: () => void;
@@ -32,6 +42,7 @@ interface MediaJobState {
     rewriteJobTags: (
         affectedNames: string[],
         rewriteRoot: (root: TagFilterGroup) => TagFilterGroup,
+        mutator: TagMutator,
     ) => void;
 }
 
@@ -75,13 +86,14 @@ export const useMediaJobStore = create<MediaJobState>((set, get) => {
             set({ records: mergeMediaJobRecords(get().records, records) });
         },
 
-        createJob: (name, query): void => {
-            const job = createMediaJob(name, query);
+        createJob: (name, query, stampTags): void => {
+            const job = createMediaJob(name, query, stampTags);
             saveRecords({ [job.id]: job });
         },
 
-        editJob: (id, name, query): void => {
-            updateJob(id, (job) => editMediaJob(job, name, query));
+        editJob: (id, name, query, stampTags): void => {
+            updateJob(id, (job) =>
+                editMediaJob(job, name, query, stampTags));
         },
 
         deleteJob: (id): void => {
@@ -108,10 +120,17 @@ export const useMediaJobStore = create<MediaJobState>((set, get) => {
             updateJobs((job) => replaceFileInMediaJob(job, oldId, newId));
         },
 
-        rewriteJobTags: (affectedNames, rewriteRoot): void => {
+        rewriteJobTags: (affectedNames, rewriteRoot, mutator): void => {
             const tagNames = new Set(affectedNames);
-            updateJobs((job) =>
-                rewriteQueryAlbumTags(job, tagNames, rewriteRoot));
+            updateJobs((job) => {
+                const next = rewriteQueryAlbumTags(job, tagNames, rewriteRoot);
+                return job.stampTags?.some((tag) => tagNames.has(tag)) ?
+                    {
+                        ...next,
+                        stampTags: applyTagMutator(mutator, job.stampTags),
+                    } :
+                    next;
+            });
         },
     };
 });
