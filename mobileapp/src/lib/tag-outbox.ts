@@ -168,29 +168,6 @@ export const remapTagOutboxFileId = (
     }));
 
 /**
- * Drop outbox entries whose pulled server metadata already matches intent.
- */
-export const reconcileTagOutboxWithFiles = async (
-    files: EnteFile[],
-): Promise<void> => {
-    if (outbox.size() === 0) {
-        return;
-    }
-    const filesById = new Map(files.map((file) => [file.id, file]));
-    const verifiedIds: number[] = [];
-    for (const entry of outbox.entries()) {
-        const file = filesById.get(entry.fileId);
-        if (
-            file &&
-            tagsEqual(extractTags(file), entry.intendedTags)
-        ) {
-            verifiedIds.push(entry.fileId);
-        }
-    }
-    await removeTagOutboxEntries(verifiedIds);
-};
-
-/**
  * Apply pending outbox tag intents onto a file list for display and indexing.
  */
 export const applyOutboxTagsToFiles = (

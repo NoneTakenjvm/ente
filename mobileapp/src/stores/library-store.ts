@@ -37,7 +37,6 @@ import {
     hydrateTagOutbox,
     mergeAheadOrganizerTags,
     queueTagMutation,
-    reconcileTagOutboxWithFiles,
     remapTagOutboxFileId,
     removeTagOutboxEntries,
     type BatchTagResult,
@@ -950,7 +949,6 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
                     });
                 } else {
                     allFiles = filesPull.files;
-                    await reconcileTagOutboxWithFiles(allFiles);
                     await reconcileFavoriteOutboxWithLibrary(
                         getEnteCore().getUserID(),
                         collections,

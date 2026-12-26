@@ -84,18 +84,22 @@ export const writeAndVerifyTagsBatch = async (
                 }
                 for (const { file, collectionKey, intendedTags } of chunk) {
                     const updates = buildOrganizerUpdate(intendedTags);
+                    // A conflict overwrites the object with the server's
+                    // copy; on the library's own file, tagging it meanwhile
+                    // would start from those older tags.
+                    const attempt = { ...file };
                     try {
                         await retryWithBackoff(
                             () =>
                                 mergePublicMetadata(
                                     http,
-                                    file,
+                                    attempt,
                                     collectionKey,
                                     updates,
                                 ),
                             transportRetry,
                         );
-                        verified.push(file);
+                        verified.push(attempt);
                     } catch {
                         pending.push(file);
                     }

@@ -91,26 +91,6 @@ describe("tag-outbox", () => {
         ]);
     });
 
-    it("reconcileTagOutboxWithFiles removes entries confirmed on server", async () => {
-        const {
-            upsertTagOutboxEntries,
-            getTagOutboxEntries,
-            hydrateTagOutbox,
-            reconcileTagOutboxWithFiles,
-        } = await import("@/lib/tag-outbox");
-
-        await hydrateTagOutbox();
-        await upsertTagOutboxEntries([{ fileId: 1, intendedTags: ["a"] }]);
-        await upsertTagOutboxEntries([{ fileId: 2, intendedTags: ["pending"] }]);
-
-        await reconcileTagOutboxWithFiles([
-            stubFile(1, ["a"]),
-            stubFile(2, ["old"]),
-        ]);
-
-        expect(getTagOutboxEntries().map((entry) => entry.fileId)).toEqual([2]);
-    });
-
     it("removeTagOutboxEntries clears multiple files in one persist", async () => {
         const {
             upsertTagOutboxEntries,

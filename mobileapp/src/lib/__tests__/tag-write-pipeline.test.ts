@@ -111,4 +111,22 @@ describe("writeAndVerifyTagsBatch", () => {
         expect(result.verified).toHaveLength(0);
         expect(result.pending).toEqual([file]);
     });
+
+    it("leaves the caller's file alone while resolving a conflict", async () => {
+        putFilesPublicMetadata.mockRejectedValue(httpError(409));
+        mergePublicMetadata.mockImplementation(
+            (_http: unknown, file: EnteFile) => {
+                // Stands in for the refetch overwriting it with server data.
+                file.pubMagicMetadata = stubFile(1, ["server"]).pubMagicMetadata;
+                return Promise.resolve(file);
+            },
+        );
+        const local = stubFile(1, ["local"]);
+        const before = local.pubMagicMetadata;
+
+        const result = await run([item(local, ["local", "new"])]);
+
+        expect(local.pubMagicMetadata).toBe(before);
+        expect(result.verified[0]).not.toBe(local);
+    });
 });
