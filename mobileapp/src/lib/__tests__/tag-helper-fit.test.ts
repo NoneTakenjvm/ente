@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { KIT_EMBEDDING_DIMS } from "@/lib/kit-embedding";
-import type { DetectorLibrary } from "@/lib/tag-detector-job";
-import type { TagDetector } from "@/lib/tag-detectors";
+import type {
+    DetectorLibrary,
+    LearnedDetector,
+} from "@/lib/tag-detector-job";
 import {
     isFileUntagged,
     listHelperKits,
@@ -88,6 +90,7 @@ describe("listHelperKits", () => {
             ["beach", new Set([1, 3, 4])],
         ]),
         learningTags: new Set(["dog", "beach"]),
+        people: new Map(),
     };
 
     it("skips kits without tags and counts photos having every tag", () => {
@@ -138,7 +141,7 @@ describe("rankKitsForImage", () => {
     });
 
     /** A detector that reads its log-odds straight from one vector entry. */
-    const readsAxis = (index: number): TagDetector => ({
+    const readsAxis = (index: number): LearnedDetector => ({
         weights: Float32Array.from(axis(index, 3)),
         offset: 0,
         prevalence: 0.5,
@@ -150,16 +153,21 @@ describe("rankKitsForImage", () => {
         ["beach", readsAxis(2)],
     ]);
 
+    const photo = (
+        vector: number[],
+    ): { fileId: number; vector: Float32Array } => ({
+        fileId: 7,
+        vector: Float32Array.from(vector),
+    });
+
     const names = (vector: number[] | undefined, kits: HelperKit[]): string[] =>
-        rankKitsForImage(
-            vector && Float32Array.from(vector),
-            kits,
-            detectors,
-        ).map((fit) => fit.preset.name);
+        rankKitsForImage(vector && photo(vector), kits, detectors).map(
+            (fit) => fit.preset.name,
+        );
 
     it("puts the best match first, whatever the member counts", () => {
         const ranked = rankKitsForImage(
-            Float32Array.from([-2, -2, 2]),
+            photo([-2, -2, 2]),
             [kit("Dog", ["dog"], 50), kit("Beach", ["beach"], 1)],
             detectors,
         );
@@ -172,9 +180,29 @@ describe("rankKitsForImage", () => {
         );
     });
 
+    it("counts who is on the photo", () => {
+        const kits = [kit("Dog", ["dog"], 1), kit("Beach", ["beach"], 1)];
+        const ranked = (fileIds: number[]): string[] =>
+            rankKitsForImage(
+                photo([-2, -1, 0]),
+                kits,
+                new Map(detectors).set("dog", {
+                    ...readsAxis(1),
+                    people: {
+                        fileIdsByPerson: [new Set(fileIds)],
+                        logOddsByGroup: [-3, 3],
+                        detectorWeight: 0.5,
+                        newestFileId: 9,
+                    },
+                }),
+            ).map((fit) => fit.preset.name);
+        expect(ranked([7])).toEqual(["Dog", "Beach"]);
+        expect(ranked([8])).toEqual(["Beach", "Dog"]);
+    });
+
     it("lists kits with an unknown tag last, by member count", () => {
         const ranked = rankKitsForImage(
-            Float32Array.from([0, 0, 0]),
+            photo([0, 0, 0]),
             [
                 kit("Rare", ["nobody"], 2),
                 kit("Common", ["dog", "nobody"], 9),

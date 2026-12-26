@@ -49,6 +49,7 @@ interface Posted {
     kind: TagDetectorWorkerRequest["kind"];
     photoCount: number;
     tagCount: number;
+    peopleSent: boolean;
 }
 
 const posted: Posted[] = [];
@@ -71,6 +72,9 @@ class InProcessWorker {
             kind: request.kind,
             photoCount: request.photos.vectors.length / request.photos.dim,
             tagCount: request.kind === "train" ? request.tags.length : 0,
+            peopleSent:
+                request.kind !== "train" &&
+                request.detectors.some((detector) => "people" in detector),
         });
         const data = breakNextRequest ?
             ({ ...request, photos: undefined } as unknown as
@@ -149,6 +153,7 @@ const files = [
 const libraryWith = (
     tags: Record<string, number[]> = {},
     learningTags: string[] = ["dog", "beach", "cat"],
+    people: Record<string, number[]> = {},
 ): DetectorLibrary => ({
     files: files.filter(({ id }) => id !== VIDEO_ID),
     embeddings,
@@ -161,6 +166,9 @@ const libraryWith = (
         }).map(([tag, ids]) => [tag, new Set(ids)]),
     ),
     learningTags: new Set(learningTags),
+    people: new Map(
+        Object.entries(people).map(([id, fileIds]) => [id, new Set(fileIds)]),
+    ),
 });
 
 const savedByTag = (): PersistedTagDetectors["byTag"] =>
@@ -209,13 +217,6 @@ describe("learningPhotoIds", () => {
                 (a, b) => a - b,
             ),
         ).toEqual([1, 2, 4]);
-    });
-
-    it("orders the photos the same whatever the file order", () => {
-        const all = libraryWith();
-        expect(
-            learningPhotoIds({ ...all, files: [...all.files].reverse() }),
-        ).toEqual(learningPhotoIds(all));
     });
 });
 
@@ -338,7 +339,7 @@ describe("loadTagDetectors", () => {
         ]);
         expect(trainedTagCount()).toBe(1);
         expect(first.get("dog")).toBeDefined();
-        expect(second.get("dog")).toBe(first.get("dog"));
+        expect(second.get("dog")).toEqual(first.get("dog"));
     });
 
     it("rejects on a worker error and works on the next call", async () => {
@@ -411,6 +412,67 @@ describe("rankFilesForKit", () => {
             ...both,
             ...dogOnly,
         ]);
+    });
+});
+
+describe("people named in Ente", () => {
+    // Mum is on every second dog photo; nothing in the pictures shows it.
+    const isWithMum = (id: number): boolean => id % 2 === 0;
+    const taggedMum = dogOnly.filter(isWithMum);
+    const newPhotos = range(203, 20);
+    const newWithMum = newPhotos.filter(isWithMum);
+    const newFiles = newPhotos.map((id) => fileOf(id));
+    const withPeople = (people: Record<string, number[]>): DetectorLibrary => ({
+        ...libraryWith({ mum: taggedMum }, undefined, people),
+        embeddings: new Map([
+            ...embeddings,
+            ...newPhotos.map((id): [number, Float32Array] => [
+                id,
+                vectorNear(id, [0]),
+            ]),
+        ]),
+    });
+    const library = withPeople({ mum: [...taggedMum, ...newWithMum] });
+
+    const firstHalf = (ranked: number[] | undefined): number[] =>
+        ranked!.slice(0, newWithMum.length).sort((a, b) => a - b);
+
+    it("find a tag for a person, which the pictures cannot", async () => {
+        const rank = (from: DetectorLibrary): Promise<number[] | undefined> =>
+            rankFilesByAnyTag(["mum"], newFiles, from);
+        expect(firstHalf(await rank(library))).toEqual(newWithMum);
+        expect(firstHalf(await rank(withPeople({})))).not.toEqual(newWithMum);
+    });
+
+    it("count for a kit with the person", async () => {
+        const ranked = await rankFilesForKit(["dog", "mum"], newFiles, library);
+        expect(firstHalf(ranked)).toEqual(newWithMum);
+    });
+
+    it("count for examples too", async () => {
+        const ranked = await rankFilesByExamples(taggedMum, newFiles, library);
+        expect(firstHalf(ranked)).toEqual(newWithMum);
+    });
+
+    it("are not weighed for a tag they are not linked to", async () => {
+        const stranger = stills.filter((id) => id % 7 === 0);
+        const detectors = await loadTagDetectors(
+            ["beach", "mum"],
+            withPeople({ mum: taggedMum, stranger }),
+        );
+        expect(detectors.get("mum")!.people!.fileIdsByPerson).toEqual([
+            new Set(taggedMum),
+        ]);
+        const { people } = (
+            await loadTagDetectors(["beach"], withPeople({ stranger }))
+        ).get("beach")!;
+        expect(people).toBeUndefined();
+    });
+
+    it("are neither sent to the worker nor saved with a detector", async () => {
+        await rankFilesForKit(["dog", "mum"], newFiles, library);
+        expect(posted.map(({ peopleSent }) => peopleSent)).not.toContain(true);
+        expect(JSON.stringify(mocks.kv)).not.toContain("fileIdsByPerson");
     });
 });
 

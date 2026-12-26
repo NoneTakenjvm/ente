@@ -11,6 +11,7 @@ export type KvKey =
     "tagDetectors" |
     "tagNameVectors" |
     "missingTagDismissals" |
+    "people" |
     "embeddingIndex" |
     "tagOutbox" |
     "favoriteOutbox" |

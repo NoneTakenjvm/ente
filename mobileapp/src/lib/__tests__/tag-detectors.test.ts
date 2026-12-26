@@ -7,6 +7,7 @@ import {
     trainTagDetector,
     type PackedVectors,
     type TagDetector,
+    type Whitening,
 } from "@/lib/tag-detectors";
 
 const DIM = 8;
@@ -107,6 +108,24 @@ describe("buildWhitening", () => {
                 );
             }
         }
+    });
+});
+
+describe("buildWhitening for many photos", () => {
+    it("adds less to the diagonal the more photos there are", () => {
+        const small = photosOf([
+            [1500, [0]],
+            [1500, [1, 2]],
+        ]).photos;
+        const large = {
+            dim: DIM,
+            vectors: Float32Array.from([...small.vectors, ...small.vectors]),
+        };
+        /** Sum of the diagonal of `L Lᵀ`: the trace, plus once the ridge. */
+        const traceOf = ({ lower }: Whitening): number =>
+            lower.reduce((sum, value) => sum + value ** 2, 0);
+        const trace = traceOf(buildWhitening(small)) / 2;
+        expect(traceOf(buildWhitening(large))).toBeCloseTo(1.5 * trace, 6);
     });
 });
 
@@ -221,6 +240,32 @@ describe("detectTags", () => {
             ],
         );
         expect(Array.from(logOdds)).toEqual([3, -1, 4, 4, 6, 3]);
+    });
+
+    it("weighs in what is known from outside the pictures", () => {
+        const logOdds = detectTags(
+            {
+                dim: 1,
+                vectors: Float32Array.from([1, 2]),
+                outsideEvidence: {
+                    logOdds: Float32Array.from([0, 5, -3, 0]),
+                    detectorWeights: Float32Array.from([1, 0.5, 0.5, 1]),
+                },
+            },
+            [
+                {
+                    weights: Float32Array.from([1]),
+                    offset: 0,
+                    prevalence: 0.5,
+                },
+                {
+                    weights: Float32Array.from([2]),
+                    offset: 1,
+                    prevalence: 0.5,
+                },
+            ],
+        );
+        expect(Array.from(logOdds)).toEqual([1, 6.5, -2, 5]);
     });
 });
 

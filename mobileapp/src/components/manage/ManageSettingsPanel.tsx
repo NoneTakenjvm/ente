@@ -33,6 +33,7 @@ import {
 import { countIndexedFiles, eligibleImageFiles } from "@/lib/job-utils";
 import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useLibraryStore } from "@/stores/library-store";
+import { usePeopleStore } from "@/stores/people-store";
 import { useQualityIndexStore } from "@/stores/quality-index-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -121,6 +122,7 @@ export function ManageSettingsPanel(): JSX.Element {
     const embeddingHydrated = useEmbeddingIndexStore((s) => s.isHydrated);
     const hydrateEmbeddings = useEmbeddingIndexStore((s) => s.ensureHydrated);
     const setEmbeddingEntries = useEmbeddingIndexStore((s) => s.setEntries);
+    const peopleCount = usePeopleStore((s) => s.entries.size);
     const qualityEntries = useQualityIndexStore((s) => s.entries);
     const qualityHydrated = useQualityIndexStore((s) => s.isHydrated);
     const hydrateQuality = useQualityIndexStore((s) => s.ensureHydrated);
@@ -532,6 +534,11 @@ export function ManageSettingsPanel(): JSX.Element {
                             ).toLocaleString()} / ${clipCandidateCount.toLocaleString()} images embedded` :
                             "Loading embedding index…"}
                         {clipRuntime ? ` · ${clipRuntime}` : null}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                        {peopleCount > 0 ?
+                            `${plural(peopleCount, "person named in Ente helps", "people named in Ente help")} to recognise tags` :
+                            "Name people in the Ente app to improve tags for people"}
                     </p>
                     <JobControls
                         status={clipJob.status}

@@ -113,6 +113,7 @@ import {
 } from "./favorites-store";
 import { useAlbumStore } from "./album-store";
 import { useMediaJobStore } from "./media-job-store";
+import { syncPeople, usePeopleStore } from "./people-store";
 import { useSettingsStore } from "./settings-store";
 import { useTagSpeedStore } from "./tag-speed-store";
 import { useTagStore } from "./tag-store";
@@ -829,6 +830,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
             hydrateFavoriteMembership(),
             ensureVisibilityOutboxHydrated(),
             useTrashStore.getState().hydrateFromCache(),
+            usePeopleStore.getState().ensureHydrated(),
         ]);
 
         if (!files?.length && !collections?.length) {
@@ -988,6 +990,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
                 }
 
                 void useTrashStore.getState().syncTrash(collections);
+                void syncPeople();
 
                 // Pull organizer_clip mldata into local embedding cache (non-blocking).
                 void import("@/lib/organizer-clip-sync").then(

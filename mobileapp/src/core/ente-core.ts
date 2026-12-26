@@ -19,6 +19,7 @@ import {
 } from "./api/files";
 import { HttpClient, resolveApiOrigin } from "./api/http";
 import { logoutRemote } from "./api/logout";
+import { getPeopleChanges, type PersonChange } from "./api/people";
 import {
     decryptFileCiphertext,
     fetchEncryptedFile,
@@ -124,6 +125,10 @@ export class EnteCore {
 
     getCollectionByID(collectionID: number): Promise<Collection> {
         return getCollectionByID(this.http, this.session, collectionID);
+    }
+
+    getPeopleChanges(sinceTime: number): Promise<PersonChange[]> {
+        return getPeopleChanges(this.http, this.session, sinceTime);
     }
 
     getCollectionFileDiff(

@@ -92,6 +92,7 @@ describe("findMissingTags", () => {
             ["common", new Set(fileIds.slice(0, 8))],
             ["rare", new Set(fileIds.slice(0, 7))],
         ]),
+        people: new Map(),
         learningTags: new Set(["common", "rare"]),
     };
 

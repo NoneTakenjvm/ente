@@ -4,13 +4,15 @@ import {
     kitMatchChances,
     type KitChoice,
 } from "@/lib/kit-choice";
+import { weighPeopleOn } from "@/lib/people-evidence";
 import { sortFilesByUpload } from "@/lib/sort-files";
 import {
     kitChoiceOf,
     learningPhotoIds,
     type DetectorLibrary,
+    type LearnedDetector,
 } from "@/lib/tag-detector-job";
-import { detectTags, type TagDetector } from "@/lib/tag-detectors";
+import { detectTags } from "@/lib/tag-detectors";
 import type { TagPreset } from "@/lib/tag-presets";
 import { extractEffectiveTags } from "@/lib/tag-rules";
 import { isTagIncludedInEffectsPresence } from "@/lib/tag-types";
@@ -82,19 +84,29 @@ export const listHelperKits = (
  * Order the kits for one photo, best match first. Kits without a match follow,
  * the most used first.
  *
- * @param vector the photo's CLIP vector, if it has one
+ * @param photo the photo's id and CLIP vector, if it has one
  * @param detectorByTag detectors of the kits' tags, and no others
  */
 export const rankKitsForImage = (
-    vector: Float32Array | undefined,
+    photo: { fileId: number; vector: Float32Array } | undefined,
     kits: readonly HelperKit[],
-    detectorByTag: ReadonlyMap<string, TagDetector>,
+    detectorByTag: ReadonlyMap<string, LearnedDetector>,
 ): KitFit[] => {
     const logOddsByTag = new Map<string, number>();
-    if (vector) {
-        const logOdds = detectTags({ dim: vector.length, vectors: vector }, [
-            ...detectorByTag.values(),
-        ]);
+    if (photo) {
+        const { fileId, vector } = photo;
+        const detectors = [...detectorByTag.values()];
+        const logOdds = detectTags(
+            {
+                dim: vector.length,
+                vectors: vector,
+                outsideEvidence: weighPeopleOn(
+                    [fileId],
+                    detectors.map(({ people }) => people),
+                ),
+            },
+            detectors,
+        );
         [...detectorByTag].forEach(([tag, detector], column) => {
             logOddsByTag.set(tag, kitChoiceLogOdds(logOdds[column]!, detector));
         });

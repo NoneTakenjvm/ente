@@ -1,7 +1,8 @@
 /**
  * Main-thread side of the tag detectors: which photos they learn from, what is
  * saved, and the photo rankings built on them. The maths is in
- * `tag-detectors.ts`, choosing between kits in `kit-choice.ts`.
+ * `tag-detectors.ts`, what people say about tags in `people-evidence.ts`, and
+ * choosing between kits in `kit-choice.ts`.
  *
  * [Note: Learning tag detectors]
  *
@@ -29,16 +30,26 @@ import {
 } from "@/lib/kit-choice";
 import { isEnteVideoFile } from "@/lib/media-kind";
 import { packFileIds, unpackFileIds } from "@/lib/packed-file-ids";
+import {
+    createPeopleWeigher,
+    weighPeopleOn,
+    type PeopleEvidence,
+    type PeopleIndex,
+} from "@/lib/people-evidence";
 import { packEmbeddings } from "@/lib/relative-sort";
 import { registerReset } from "@/lib/session-lifecycle";
-import { createRng, shuffleInPlace } from "@/lib/shuffle-files";
-import type { PackedVectors, TagDetector } from "@/lib/tag-detectors";
+import type {
+    PackedVectors,
+    ScorablePhotos,
+    TagDetector,
+} from "@/lib/tag-detectors";
 import { loadTagNameVectors } from "@/lib/tag-name-vectors";
 import type { TagPreset } from "@/lib/tag-presets";
 import { withImpliedTags } from "@/lib/tag-rules";
 import { createWorkerClient } from "@/lib/worker-client";
 import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
 import { useLibraryStore } from "@/stores/library-store";
+import { usePeopleStore } from "@/stores/people-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useTagStore } from "@/stores/tag-store";
@@ -56,6 +67,12 @@ export interface DetectorLibrary {
     fileIdsByTag: ReadonlyMap<string, ReadonlySet<number>>;
     /** Tags whose absence from a photo means something. */
     learningTags: ReadonlySet<string>;
+    people: PeopleIndex;
+}
+
+/** A detector, and what the people on a photo say about its tag. */
+export interface LearnedDetector extends TagDetector {
+    people?: PeopleEvidence;
 }
 
 interface SavedDetector extends Omit<PersistedTagDetector, "weights"> {
@@ -63,7 +80,7 @@ interface SavedDetector extends Omit<PersistedTagDetector, "weights"> {
 }
 
 /** Bump when the recipe changes, so that saved detectors are learned again. */
-const RECIPE = 1;
+const RECIPE = 2;
 
 /** Tags on fewer photos than this also learn from the tag's name. */
 const NAME_PHOTO_LIMIT = 64;
@@ -81,8 +98,6 @@ const TAGS_PER_REQUEST = 6;
 
 /** Photos unlike the examples that a ranking by examples needs. */
 const MIN_CONTRAST_PHOTOS = 64;
-
-const SHUFFLE_SEED = 0x5a2f;
 
 const LEARNING_TOAST_ID = "learning-tags";
 
@@ -141,6 +156,7 @@ export const currentDetectorLibrary = (): DetectorLibrary => {
         embeddings: useEmbeddingIndexStore.getState().entries,
         fileIdsByTag,
         learningTags,
+        people: usePeopleStore.getState().entries,
     };
 };
 
@@ -153,7 +169,7 @@ export const kitChoiceOf = ({ id, tags }: TagPreset): KitChoice => ({
     ),
 });
 
-/** Scanned stills with at least one learning tag, in a fixed random order. */
+/** Scanned stills with at least one learning tag. */
 export const learningPhotoIds = ({
     files,
     embeddings,
@@ -166,10 +182,8 @@ export const learningPhotoIds = ({
             taggedIds.add(fileId);
         }
     }
-    return shuffleIds(
-        files.flatMap(({ id }) =>
-            taggedIds.has(id) && hasVector(id, embeddings) ? [id] : []),
-    );
+    return files.flatMap(({ id }) =>
+        taggedIds.has(id) && hasVector(id, embeddings) ? [id] : []);
 };
 
 /**
@@ -179,7 +193,7 @@ export const learningPhotoIds = ({
 export const loadTagDetectors = async (
     tagNames: readonly string[],
     library: DetectorLibrary,
-): Promise<ReadonlyMap<string, TagDetector>> => {
+): Promise<ReadonlyMap<string, LearnedDetector>> => {
     savedDetectors ??= loadSavedDetectors();
     const saved = await savedDetectors;
     const examples = await gatherExamples(tagNames, library);
@@ -189,7 +203,16 @@ export const loadTagDetectors = async (
     if (outdated.length > 0) {
         await learnOutdated(outdated, saved, examples, library);
     }
-    return new Map(learnable.map((tag) => [tag, saved.get(tag)!]));
+    const weighPeople = createPeopleWeigher(examples.photoIds, library.people);
+    return new Map(
+        learnable.map((tag) => [
+            tag,
+            {
+                ...saved.get(tag)!,
+                people: weighPeople(examples.byTag.get(tag)!.taggedIds),
+            },
+        ]),
+    );
 };
 
 /**
@@ -198,12 +221,12 @@ export const loadTagDetectors = async (
  */
 export const scoreFilesInWorker = async (
     fileIds: readonly number[],
-    detectors: readonly TagDetector[],
+    detectors: readonly LearnedDetector[],
     embeddings: ReadonlyEmbeddingMap,
 ): Promise<Float32Array> => {
-    const photos = packPhotos(fileIds, embeddings);
+    const photos = packScorablePhotos(fileIds, detectors, embeddings);
     const { logOdds, error } = await scoringWorker.request(
-        { kind: "detect", photos, detectors: [...detectors] },
+        { kind: "detect", photos, detectors: withoutPeople(detectors) },
         [photos.vectors.buffer],
     );
     if (!logOdds) {
@@ -226,17 +249,18 @@ export const rankFilesForKit = async (
         return undefined;
     }
     const { embeddings, fileIdsByTag } = library;
+    const detectors = [...detectorByTag.values()];
     const photoIds = learningPhotoIds(withLearningTags(library, kitTags));
-    const photos = packPhotos(photoIds, embeddings);
+    const photos = packScorablePhotos(photoIds, detectors, embeddings);
     const fileIds = scannedStillIds(files, embeddings);
-    const candidates = packPhotos(fileIds, embeddings);
+    const candidates = packScorablePhotos(fileIds, detectors, embeddings);
     const { scores, error } = await scoringWorker.request(
         {
             kind: "score-for-kit",
             photos,
             labelsByTag: [...detectorByTag.keys()].map((tag) =>
                 labelPhotos(photoIds, fileIdsByTag.get(tag))),
-            detectors: [...detectorByTag.values()],
+            detectors: withoutPeople(detectors),
             candidates,
         },
         [photos.vectors.buffer, candidates.vectors.buffer],
@@ -284,7 +308,7 @@ export const rankFilesByExamples = async (
     if (examples.size === 0 || others.length === 0) {
         return undefined;
     }
-    const photoIds = shuffleIds([...examples, ...others]);
+    const photoIds = [...examples, ...others];
     const photos = packPhotos(photoIds, embeddings);
     let detector: TagDetector | undefined;
     const { error } = await scoringWorker.request(
@@ -301,7 +325,8 @@ export const rankFilesByExamples = async (
     if (!detector) {
         throw new Error(error ?? "Could not learn from the photos");
     }
-    return rankFilesByDetectors([detector], files, embeddings);
+    const people = createPeopleWeigher(photoIds, library.people)(examples);
+    return rankFilesByDetectors([{ ...detector, people }], files, embeddings);
 };
 
 /**
@@ -581,7 +606,7 @@ const saveDetectors = async (
 };
 
 const rankFilesByDetectors = async (
-    detectors: readonly TagDetector[],
+    detectors: readonly LearnedDetector[],
     files: readonly EnteFile[],
     embeddings: ReadonlyEmbeddingMap,
 ): Promise<number[]> => {
@@ -641,17 +666,33 @@ const packPhotos = (
     vectors: packEmbeddings(fileIds, embeddings),
 });
 
+/** Photos for `detectors` to score, with what the people on them say. */
+const packScorablePhotos = (
+    fileIds: readonly number[],
+    detectors: readonly LearnedDetector[],
+    embeddings: ReadonlyEmbeddingMap,
+): ScorablePhotos => ({
+    ...packPhotos(fileIds, embeddings),
+    outsideEvidence: weighPeopleOn(
+        fileIds,
+        detectors.map(({ people }) => people),
+    ),
+});
+
+/** The part of `detectors` that the worker needs. */
+const withoutPeople = (
+    detectors: readonly LearnedDetector[],
+): TagDetector[] =>
+    detectors.map(({ weights, offset, prevalence }) => ({
+        weights,
+        offset,
+        prevalence,
+    }));
+
 const hasVector = (
     fileId: number,
     embeddings: ReadonlyEmbeddingMap,
 ): boolean => embeddings.get(fileId)?.length === KIT_EMBEDDING_DIMS;
-
-/** Random order that depends only on the ids, so any prefix is a fair sample. */
-const shuffleIds = (ids: readonly number[]): number[] => {
-    const shuffled = [...ids].sort((a, b) => a - b);
-    shuffleInPlace(shuffled, createRng(SHUFFLE_SEED));
-    return shuffled;
-};
 
 registerReset(() => {
     learningWorker.terminate();

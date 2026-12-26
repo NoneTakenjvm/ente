@@ -127,6 +127,13 @@ interface PersistedTagNameVectors {
     byTag: Record<string, number[]>;
 }
 
+/** Which photos the people named in Ente are on; see `core/api/people.ts`. */
+export interface PersistedPeople {
+    /** Server time up to which changes were pulled. */
+    updatedAt: number;
+    fileIdsByPerson: Record<string, number[]>;
+}
+
 /** Decrypted value type of every `kv` record, by key. */
 interface KvValues {
     collections: Collection[];
@@ -140,6 +147,7 @@ interface KvValues {
     tagNameVectors: PersistedTagNameVectors;
     /** `missingTagKey`s the user said no to. */
     missingTagDismissals: string[];
+    people: PersistedPeople;
     embeddingIndex: PersistedEmbeddingMeta;
     tagOutbox: PersistedTagOutboxEntry[];
     favoriteOutbox: PersistedFavoriteOutboxEntry[];

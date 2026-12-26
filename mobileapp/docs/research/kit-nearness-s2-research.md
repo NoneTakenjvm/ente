@@ -10,6 +10,7 @@ Anonymised corpus only (`t_` tag ids, `k_` kit ids). No embeddings, hashes or na
 
 ## Current state
 
+- Pass 8 (steadier learner, people named in Ente) is in production since `0.3.247`. It builds on pass 7.
 - Pass 7 (one calibrated detector per tag) is in production since `0.3.245`. It replaced the default genome (passes 1 to 3b), the pass-5 margins, the per-kit tuner and the kit presence estimator. The modules those sections name are gone; their findings still explain the design.
 - Pass 4 was a stepping stone; pass 5 supersedes its scorer. Pass 4's protocol still applies.
 - Pass 6 (tile embeddings) is concluded and negative. Nothing from it should ship.
@@ -211,22 +212,56 @@ Reserved test: `dual T1max +2` +0.68pp hard AUC (CI +0.29 to +1.04), first-scree
 
 **Dead ends:** whitening or another order for the relative sort; tags of photos taken on the same day; dHash or the crop matcher as a second check for Similar; one detector per kit.
 
-### After pass 7: what could still help (measured 2026-12-26, nothing shipped)
+## Pass 8: steadier learner, and people named in Ente (shipped, `0.3.247`)
 
-Same data, splits and jobs as pass 7. Numbers are points gained over the shipped detectors.
+### Learner
 
-**Steadier learner: recommended next, no re-scan.** `w = S^-1 (average with the tag - average without it)`, where S is the covariance of the learning photos plus 0.3 x its mean variance on the diagonal. Scale w per tag until its log-odds spread as much as the shipped detector's, then average the two. Tag names and offsets stay as shipped.
+A tag's weights are now the mean of two answers: the logistic regression of pass 7, and `S^-1 (average with the tag - average without it)`, brought to the same spread. One covariance `S` serves both. It is measured on all learning photos instead of 3,000 random ones, with `min(1, 3000 / photos)` times its mean variance on the diagonal.
 
-| library (tagged photos learned from) | sort by one tag | right kit first | sort by a kit | wrong tags first |
+Same data, splits and jobs as pass 7, scored with the app's own code, pass 7 -> pass 8:
+
+| job | metric | MIRFLICKR | COCO, 24 tags | COCO, 60 tags |
 | --- | --- | --- | --- | --- |
-| COCO, 24 tags (2,400) | +3.2 | +1.6 | +2.4 | +7.9 |
-| COCO, 60 tags (2,800) | +1.9 | +0.4 | +0.9 | +6.3 |
-| MIRFLICKR (5,900) | +1.2 | +0.8 | +0.5 | +5.5 |
-| MIRFLICKR (14,700) | +0.9 | +0.5 | +0.2 | +1.5 |
-| the same four with 15% of the tags missing | +4.0, +2.1, +1.6, +1.3 | +2.7, +1.3, +2.0, +1.2 | | |
-| COCO 24, COCO 60, MIRFLICKR with 600 photos | +1.3, +0.6, +1.3 | +1.0, -0.5, +2.1 | | |
+| sort by one tag | AP | 86.9 -> 88.0 | 65.8 -> 69.1 | 75.4 -> 77.5 |
+| suggest a kit | right kit first, % | 74.9 -> 75.7 | 71.0 -> 73.1 | 87.8 -> 87.9 |
+| sort by a kit | AP | 73.5 -> 73.8 | 48.7 -> 51.0 | 83.7 -> 84.7 |
+| sort by a kit | right in the first 12, % | 91.7 -> 93.1 | 78.5 -> 81.6 | 94.4 -> 95.7 |
+| find wrong tags | AP | 61.5 -> 67.0 | 41.9 -> 53.4 | 57.1 -> 68.6 |
+| Missing tags | suggestions (right, %) | 1,863 (81) -> 2,132 (82) | 280 (78) -> 437 (74) | 406 (79) -> 647 (74) |
 
-Never use the class averages on their own scale: with 60 tags the right kit came first for 71% instead of 89%, and with 600 photos for 42% instead of 88%.
+- With 14,700 learning photos (MIRFLICKR-25k): one tag +0.9, right kit first +0.8, sort by a kit +0.3. With 15% of the tags missing: one tag +1.2, right kit first +1.2.
+- With 600 learning photos: one tag +1.8 (MIRFLICKR) and +1.0 (COCO, 60 tags), right kit first +3.5 and -0.4.
+- Never use the class averages on their own scale: with 60 tags the right kit came first for 71% instead of 89%.
+- The averages need every photo in `S`. With the 3,000 photos of pass 7 they lost 0.4 to 0.8 points on 14,700 photos, which the smaller sets did not show.
+
+### People
+
+CLIP can hardly tell two people apart. Ente's apps find and group faces on the device, and save the groups a user named as encrypted "cgroup" entities. The app reads which photos each named person is on, and nothing else (`src/core/api/people.ts`). `[Note: People evidence]` in `src/lib/people-evidence.ts` turns that into evidence for tags by counting; nothing about people is learned or saved with a detector.
+
+**Data.** The Gallagher family album (589 photos, labelled faces; Gallagher & Chen, CVPR 2008; research use only, may not be passed on). Faces were found and grouped with the two public models Ente uses. A group of 3 or more faces counts as named after the person most of its labelled faces show. Tags are the 9 people on 11 or more photos, kits are the sets of them on 4 or more learning photos. 10 splits each, scored with the app's own code:
+
+| photos to judge | one tag, AP | right kit first, % |
+| --- | --- | --- |
+| at random | 78.2 -> 91.2 | 65.9 -> 84.4 |
+| from other days than the learning photos | 56.5 -> 88.0 | 60.7 -> 83.8 |
+
+The rest was measured in Python, on other days unless noted, pictures only -> with people:
+
+| case | one tag, AP | right kit first, % |
+| --- | --- | --- |
+| only the largest group of each person is named | 56.6 -> 81.9 | 60.8 -> 80.4 |
+| tags for either, any or both of several people | 84.8 -> 93.5 | 63.7 -> 83.3 |
+| tags on 8 photos | 49.4 -> 86.4 | 74.9 -> 94.5 |
+| tags that are not people, with 60 more people named (random split) | 74.0 -> 75.2 | 83.0 -> 84.5 |
+
+- Missing tags, 15% of the people tags removed: 3% -> 49% of them found, 78% of the suggestions right. Wrong people tags first: 60.7 -> 84.8 AP.
+- The more of a tag the people explain, the less its detector counts, down to half: +1.7 to +2.1 for the right kit with people tags, and more honest chances. For photos that Ente has not looked at yet the detector keeps its full weight, or they lose about 1 point.
+- No gain: Ente's face vectors instead of the lists (87.2 AP), the lists as extra inputs of the learner, more than two people per tag.
+- The album labels only people whose eyes are visible, so faces may do a little better here than in a real library.
+
+### What could still help
+
+Measured against pass 7, 2026-12-26.
 
 **Re-scan options:**
 
@@ -245,7 +280,9 @@ A re-scan also needs a retrained rotation probe.
 - Ente's own MobileCLIP-S2 vectors next to ours: +0.1 to +0.5.
 - Votes of the nearest photos, a kernel, a small neural network: below the class averages.
 
-**Not testable on these sets:** capture time (same-day tags gave +1.2 for the right kit on 460 photos, within noise, but these are single photos by 8,000 people) and Ente's face index for tags that are people.
+**Not tried:** judging the learning photos with detectors that have not seen them, which should find more missing tags but takes several times the learning time.
+
+**Not testable on these sets:** capture time (tags of photos from the same day gave +1.2 for the right kit on 460 photos, within noise, but these are single photos by 8,000 people).
 
 ## Kit presence: the "kit likeness" list (shipped, `0.3.122`)
 

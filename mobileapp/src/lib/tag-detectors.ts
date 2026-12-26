@@ -5,12 +5,17 @@
  *
  * Worker-safe (no EnteFile / DOM). The main-thread side, with what is learned
  * from and what is saved, is `tag-detector-job.ts`. Measured gains:
- * `docs/research/kit-nearness-s2-research.md`, pass 7.
+ * `docs/research/kit-nearness-s2-research.md`, passes 7 and 8.
  *
  * [Note: Tag detector recipe]
  *
- * 1. Class-balanced L2 logistic regression, trained with Adam in whitened
- *    coordinates `z = L⁻¹(x − μ)`, where 50 steps are enough.
+ * 1. The mean of two ways to tell photos with the tag from photos without it:
+ *    - class-balanced L2 logistic regression, trained with Adam in whitened
+ *      coordinates `z = L⁻¹(x − μ)`, where 50 steps are enough;
+ *    - `S⁻¹(average with the tag − average without)`. It is steadier when few
+ *      photos have the tag, or when some lack it by mistake. It is brought to
+ *      the spread of the first: on its own scale it breaks kit suggestions,
+ *      which compare tags with each other.
  * 2. A caller may pass the CLIP text vector of the tag's name, for tags with
  *    few photos. It is added at the same spread as the learned scores, unless
  *    the tag's own photos show that the name describes nothing visible ("Mum").
@@ -34,6 +39,22 @@ export interface PackedVectors {
     vectors: Float32Array;
 }
 
+/**
+ * What is known about photos from more than their pictures. Both lists are
+ * row-major `photos × detectors`.
+ */
+export interface OutsideEvidence {
+    /** Log-odds to add to a detector's own. */
+    logOdds: Float32Array;
+    /** Share (0..1) of a detector's own log-odds that still counts. */
+    detectorWeights: Float32Array;
+}
+
+/** Photos to run detectors on. */
+export interface ScorablePhotos extends PackedVectors {
+    outsideEvidence?: OutsideEvidence;
+}
+
 /** Mean and shrunk covariance factor of the learning photos. */
 export interface Whitening {
     mean: Float64Array;
@@ -42,13 +63,11 @@ export interface Whitening {
 }
 
 /**
- * Photos the covariance is measured on. More changes nothing measurable, and
- * learning photos come in random order, so the first ones are a fair sample.
+ * Up to this many photos the covariance gets its mean eigenvalue (`tr(S) / dim`)
+ * added to the diagonal. With more photos it is more reliable by itself, and the
+ * ridge shrinks in proportion.
  */
-const WHITENING_PHOTOS = 3000;
-
-/** Covariance ridge as a multiple of the mean eigenvalue (`tr(S) / dim`). */
-const COVARIANCE_SHRINKAGE = 1;
+const FULL_RIDGE_PHOTOS = 3000;
 
 /** L2 penalty on whitened logistic weights. */
 const L2_PENALTY = 0.01;
@@ -70,23 +89,32 @@ const KIT_MARGIN_WEIGHT = 1;
 const KIT_MARGIN_MIN_PHOTOS = 8;
 
 /** Measure the mean and shrunk covariance that training whitens with. */
-export const buildWhitening = ({ dim, vectors }: PackedVectors): Whitening => {
-    const rows = Math.min(vectors.length / dim, WHITENING_PHOTOS);
-    const mean = sumRows(
-        { dim, vectors: vectors.subarray(0, rows * dim) },
-        new Float64Array(rows).fill(1 / rows),
-    );
+export const buildWhitening = (photos: PackedVectors): Whitening => {
+    const { dim, vectors } = photos;
+    const rows = vectors.length / dim;
+    const mean = sumRows(photos, new Float64Array(rows).fill(1 / rows));
 
     const covariance = new Float64Array(dim * dim);
-    const centred = new Float64Array(dim);
-    for (let row = 0; row < rows; row += 1) {
-        for (let d = 0; d < dim; d += 1) {
-            centred[d] = vectors[row * dim + d]! - mean[d]!;
-        }
+    // Four rows per pass, as in projectRows. Rows past the end stay zero.
+    const centred = new Float64Array(4 * dim);
+    for (let block = 0; block < vectors.length; block += centred.length) {
+        centred.fill(0);
+        vectors
+            .subarray(block, block + centred.length)
+            .forEach((value, index) => {
+                centred[index] = value - mean[index % dim]!;
+            });
         for (let i = 0; i < dim; i += 1) {
-            const scale = centred[i]! / rows;
+            const scale0 = centred[i]! / rows;
+            const scale1 = centred[dim + i]! / rows;
+            const scale2 = centred[2 * dim + i]! / rows;
+            const scale3 = centred[3 * dim + i]! / rows;
             for (let j = 0; j <= i; j += 1) {
-                covariance[i * dim + j]! += scale * centred[j]!;
+                covariance[i * dim + j]! +=
+                    scale0 * centred[j]! +
+                    scale1 * centred[dim + j]! +
+                    scale2 * centred[2 * dim + j]! +
+                    scale3 * centred[3 * dim + j]!;
             }
         }
     }
@@ -94,8 +122,9 @@ export const buildWhitening = ({ dim, vectors }: PackedVectors): Whitening => {
     for (let i = 0; i < dim; i += 1) {
         trace += covariance[i * dim + i]!;
     }
+    const ridge = (Math.min(1, FULL_RIDGE_PHOTOS / rows) * trace) / dim;
     for (let i = 0; i < dim; i += 1) {
-        covariance[i * dim + i]! += (COVARIANCE_SHRINKAGE * trace) / dim;
+        covariance[i * dim + i]! += ridge;
     }
     return { mean, lower: cholesky(covariance, dim) };
 };
@@ -117,7 +146,7 @@ export const trainTagDetector = (
         tagged += label;
     }
     const weights = tagged > 0 && tagged < labels.length ?
-        fitBalancedLogistic(photos, whitening, labels, tagged) :
+        learnWeights(photos, whitening, labels, tagged) :
         new Float64Array(photos.dim);
     const logOdds = projectRows(photos, weights);
 
@@ -150,14 +179,20 @@ export const trainTagDetector = (
  * `photos × detectors`.
  */
 export const detectTags = (
-    photos: PackedVectors,
+    photos: ScorablePhotos,
     detectors: readonly TagDetector[],
 ): Float32Array => {
+    const { outsideEvidence } = photos;
     const rows = photos.vectors.length / photos.dim;
     const logOdds = new Float32Array(rows * detectors.length);
     detectors.forEach(({ weights, offset }, column) => {
         projectRows(photos, weights).forEach((score, row) => {
-            logOdds[row * detectors.length + column] = score + offset;
+            const index = row * detectors.length + column;
+            const own = score + offset;
+            logOdds[index] = outsideEvidence ?
+                own * outsideEvidence.detectorWeights[index]! +
+                    outsideEvidence.logOdds[index]! :
+                own;
         });
     });
     return logOdds;
@@ -177,10 +212,10 @@ export const detectTags = (
  * @param detectors the kit tags' detectors, in the same order
  */
 export const scoreForKit = (
-    learningPhotos: PackedVectors,
+    learningPhotos: ScorablePhotos,
     labelsByTag: readonly Uint8Array[],
     detectors: readonly TagDetector[],
-    candidates: PackedVectors,
+    candidates: ScorablePhotos,
 ): Float64Array => {
     const scores = weakestTagLogOdds(candidates, detectors);
     const margin = kitMarginDirection(learningPhotos, labelsByTag);
@@ -206,6 +241,28 @@ export const chanceOf = (logOdds: number): number =>
 /** Log-odds for the given chance (0..1). */
 export const logOddsOf = (chance: number): number =>
     Math.log(chance / (1 - chance));
+
+/** Raw-space weights, step 1 of [Note: Tag detector recipe]. */
+const learnWeights = (
+    photos: PackedVectors,
+    whitening: Whitening,
+    labels: Uint8Array,
+    tagged: number,
+): Float64Array => {
+    const fitted = fitBalancedLogistic(photos, whitening, labels, tagged);
+    const averages = solveCovariance(
+        whitening,
+        sumRows(
+            photos,
+            Float64Array.from(labels, (label) =>
+                (label ? 1 / tagged : -1 / (labels.length - tagged))),
+        ),
+    );
+    const scale =
+        standardDeviation(projectRows(photos, fitted)) /
+        standardDeviation(projectRows(photos, averages));
+    return fitted.map((weight, d) => (weight + scale * averages[d]!) / 2);
+};
 
 /**
  * Raw-space weights of a logistic regression that gives tagged and untagged
@@ -324,7 +381,7 @@ const offsetForMeanChance = (
 
 /** Smooth minimum over the detectors' log-odds, one value per photo. */
 const weakestTagLogOdds = (
-    photos: PackedVectors,
+    photos: ScorablePhotos,
     detectors: readonly TagDetector[],
 ): Float64Array => {
     const logOdds = detectTags(photos, detectors);
@@ -375,15 +432,10 @@ const kitMarginDirection = (
     }
     const completeCentre = l2Normalise(sumRows(photos, isComplete));
     const partialCentre = l2Normalise(sumRows(photos, isPartial));
-    const difference = completeCentre.map(
-        (value, d) => value - partialCentre[d]!,
+    return solveCovariance(
+        buildWhitening(photos),
+        completeCentre.map((value, d) => value - partialCentre[d]!),
     );
-    const { lower } = buildWhitening(photos);
-    const solved = new Float64Array(photos.dim);
-    const direction = new Float64Array(photos.dim);
-    forwardSolve(lower, difference, solved);
-    backwardSolve(lower, solved, direction);
-    return direction;
 };
 
 /**
@@ -485,6 +537,18 @@ const cholesky = (matrix: Float64Array, dim: number): Float64Array => {
         }
     }
     return lower;
+};
+
+/** `S⁻¹ rhs` for the covariance that `lower` factorises. */
+const solveCovariance = (
+    { lower }: Whitening,
+    rhs: Float64Array,
+): Float64Array => {
+    const half = new Float64Array(rhs.length);
+    const solution = new Float64Array(rhs.length);
+    forwardSolve(lower, rhs, half);
+    backwardSolve(lower, half, solution);
+    return solution;
 };
 
 /** Solve `L y = rhs` into the first entries of `out`. */

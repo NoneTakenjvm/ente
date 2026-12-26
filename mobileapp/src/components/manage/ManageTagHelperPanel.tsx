@@ -21,8 +21,11 @@ import {
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { eligibleImageFiles } from "@/lib/job-utils";
 import { runKitEmbeddingJob } from "@/lib/kit-embedding";
-import { currentDetectorLibrary, loadTagDetectors } from "@/lib/tag-detector-job";
-import type { TagDetector } from "@/lib/tag-detectors";
+import {
+    currentDetectorLibrary,
+    loadTagDetectors,
+    type LearnedDetector,
+} from "@/lib/tag-detector-job";
 import {
     isFileUntagged,
     listHelperKits,
@@ -55,7 +58,7 @@ interface PreparedKits {
     /** The presets these were made from; stale once presets change. */
     presets: readonly TagPreset[];
     kits: HelperKit[];
-    detectorByTag: ReadonlyMap<string, TagDetector>;
+    detectorByTag: ReadonlyMap<string, LearnedDetector>;
 }
 
 /** Photos after the current one that also get a CLIP vector ahead of time. */
@@ -157,12 +160,14 @@ export function ManageTagHelperPanel(): JSX.Element {
         (): KitFit[] =>
             readyKits ?
                 rankKitsForImage(
-                    currentVector,
+                    currentFileId !== undefined && currentVector ?
+                        { fileId: currentFileId, vector: currentVector } :
+                        undefined,
                     readyKits.kits,
                     readyKits.detectorByTag,
                 ) :
                 [],
-        [currentVector, readyKits],
+        [currentFileId, currentVector, readyKits],
     );
 
     const taggedCount = steps.filter((step) => step.kind === "tagged").length;
@@ -191,7 +196,7 @@ export function ManageTagHelperPanel(): JSX.Element {
         )
             .catch((error: unknown) => {
                 console.warn("[tag-helper] could not learn tags", error);
-                return new Map<string, TagDetector>();
+                return new Map<string, LearnedDetector>();
             })
             .then((detectorByTag) => {
                 if (!superseded) {

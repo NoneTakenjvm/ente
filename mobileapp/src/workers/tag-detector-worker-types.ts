@@ -1,10 +1,13 @@
-import type { PackedVectors, TagDetector } from "@/lib/tag-detectors";
+import type {
+    PackedVectors,
+    ScorablePhotos,
+    TagDetector,
+} from "@/lib/tag-detectors";
 
 /** Learn one detector per entry of `tags`; each is sent back when it is ready. */
 interface TrainDetectorsRequest {
     kind: "train";
     id: number;
-    /** Learning photos in random order. */
     photos: PackedVectors;
     tags: {
         /** One byte per learning photo, 1 when it carries the tag. */
@@ -17,7 +20,7 @@ interface TrainDetectorsRequest {
 interface DetectTagsRequest {
     kind: "detect";
     id: number;
-    photos: PackedVectors;
+    photos: ScorablePhotos;
     detectors: TagDetector[];
 }
 
@@ -25,12 +28,12 @@ interface DetectTagsRequest {
 interface ScoreForKitRequest {
     kind: "score-for-kit";
     id: number;
-    photos: PackedVectors;
+    photos: ScorablePhotos;
     /** One byte per learning photo for each kit tag. */
     labelsByTag: Uint8Array[];
     /** The kit tags' detectors, in the same order. */
     detectors: TagDetector[];
-    candidates: PackedVectors;
+    candidates: ScorablePhotos;
 }
 
 export type TagDetectorWorkerRequest =
