@@ -34,6 +34,7 @@ import {
 import { sortFilesByTagFilterFit } from "@/lib/tag-filter-fit-sort";
 import { sortFilesByRotationLikelihood } from "@/lib/rotation-sort";
 import { isEnteVideoFile } from "@/lib/media-kind";
+import { tagsUpdatedTime } from "@/lib/tags";
 import { buildKitEmbeddingPrototypes } from "@/lib/kit-nearness-embedding-eval";
 import { DEFAULT_KIT_EMBEDDING_GENOME } from "@/lib/kit-nearness-embedding-genome";
 import {
@@ -847,11 +848,14 @@ export function useMediaDisplayPipeline({
         reconcileMediaShuffle(filteredFiles.map((file) => file.id));
     }, [filteredFiles, isShuffled, reconcileMediaShuffle]);
 
+    // Kept while the same sort and filter stay applied; picking a sort again
+    // recomputes it.
     const computedOrderCacheRef = useRef<{
         kind: string;
+        ordering: typeof ordering;
         tagFilter: TagFilterSelection;
         ids: number[];
-    }>({ kind: "", tagFilter, ids: [] });
+    }>({ kind: "", ordering, tagFilter, ids: [] });
 
     const displayFiles = useMemo(() => {
         const reuseComputedOrder = (
@@ -861,6 +865,7 @@ export function useMediaDisplayPipeline({
             const cache = computedOrderCacheRef.current;
             if (
                 cache.kind === kind &&
+                cache.ordering === ordering &&
                 cache.tagFilter === tagFilter &&
                 cache.ids.length > 0
             ) {
@@ -869,6 +874,7 @@ export function useMediaDisplayPipeline({
             const sorted = compute();
             computedOrderCacheRef.current = {
                 kind,
+                ordering,
                 tagFilter,
                 ids: sorted.map((file) => file.id),
             };
@@ -951,6 +957,16 @@ export function useMediaDisplayPipeline({
                         fileUploadSortTime,
                         direction === "oldest",
                         false,
+                    ));
+            }
+            case "tagsUpdated": {
+                const { direction } = ordering;
+                return reuseComputedOrder(`tagsUpdated:${direction}`, () =>
+                    sortFilesByScore(
+                        filteredFiles,
+                        tagsUpdatedTime,
+                        direction === "oldest",
+                        true,
                     ));
             }
             case "viewportFit": {

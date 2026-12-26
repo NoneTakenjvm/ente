@@ -51,6 +51,14 @@ const DIRECTION_SORT_SECTIONS: readonly DirectionSortSection[] = [
         ],
     },
     {
+        kind: "tagsUpdated",
+        title: "Recently updated",
+        options: [
+            { value: "newest", label: "Newest" },
+            { value: "oldest", label: "Oldest" },
+        ],
+    },
+    {
         kind: "viewportFit",
         title: "Viewport fit",
         options: [

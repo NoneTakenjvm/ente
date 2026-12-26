@@ -61,6 +61,9 @@ export type ImageSizeSort = "none" | "largest" | "smallest";
 /** Gallery reorder by upload time (session-only). */
 export type UploadedAtSort = "none" | "newest" | "oldest";
 
+/** Gallery reorder by last tag edit (session-only). */
+export type TagsUpdatedSort = "none" | "newest" | "oldest";
+
 /**
  * Return a copy of {@link files} sorted by {@link scoreOf}, ties broken by
  * ascending file id.

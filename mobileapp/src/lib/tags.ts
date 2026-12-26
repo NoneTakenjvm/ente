@@ -33,6 +33,11 @@ export const extractTags = (file: EnteFile): string[] => {
     return tags.filter((tag) => typeof tag === "string" && tag.length > 0);
 };
 
+/** When the file's tags were last written (epoch µs); undefined if never. */
+export const tagsUpdatedTime = (file: EnteFile): number | undefined =>
+    (getPublicMetadata(file) as { _organizer_v1?: { updatedAt?: number } })
+        ._organizer_v1?.updatedAt;
+
 /**
  * Return true when the file was cropped by the user (not only by auto-crop).
  *

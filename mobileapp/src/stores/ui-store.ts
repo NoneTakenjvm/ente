@@ -4,7 +4,7 @@ import { reconcileShuffledIds } from "@/lib/shuffle-files";
 import type { ImageQualitySort } from "@/lib/image-quality";
 import type { RelativeSort } from "@/lib/relative-sort";
 import type { RotationSort } from "@/lib/rotation-sort";
-import type { ImageSizeSort, UploadedAtSort } from "@/lib/sort-files";
+import type { ImageSizeSort, TagsUpdatedSort, UploadedAtSort } from "@/lib/sort-files";
 import type { TagFilterFitSort } from "@/lib/tag-filter-fit-sort";
 import type { TagFilterSelection } from "@/lib/tag-filter";
 import {
@@ -34,6 +34,7 @@ type NearnessSource = "kit" | "filter";
 export type GalleryOrdering =
     { kind: "viewportFit"; direction: Exclude<ViewportFitSort, "none"> } |
     { kind: "uploadedAt"; direction: Exclude<UploadedAtSort, "none"> } |
+    { kind: "tagsUpdated"; direction: Exclude<TagsUpdatedSort, "none"> } |
     { kind: "imageSize"; direction: Exclude<ImageSizeSort, "none"> } |
     { kind: "imageQuality"; direction: Exclude<ImageQualitySort, "none"> } |
     { kind: "rotation"; direction: Exclude<RotationSort, "none"> } |
