@@ -6,6 +6,7 @@ import {
     extractUserTags,
     isSystemTag,
     tagIndexToMaps,
+    withoutFileIds,
 } from "@/lib/tags";
 import {
     createEmptyTagFilterRoot,
@@ -54,6 +55,18 @@ const filterWithRoot = (
 });
 
 describe("tags", () => {
+    it("withoutFileIds drops hidden files and keeps every tag", () => {
+        const cats = new Set([1, 2]);
+        const dogs = new Set([3]);
+        const visible = withoutFileIds(
+            new Map([["cat", cats], ["dog", dogs]]),
+            new Set([2]),
+        );
+        expect(visible.get("cat")).toEqual(new Set([1]));
+        expect(visible.get("dog")).toBe(dogs);
+        expect(cats).toEqual(new Set([1, 2]));
+    });
+
     it("extractTags reads _organizer_v1.tags", () => {
         expect(extractTags(fileWithTags(1, ["selfie", "vietnam"]))).toEqual([
             "selfie",

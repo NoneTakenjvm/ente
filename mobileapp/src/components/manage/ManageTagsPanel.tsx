@@ -49,6 +49,7 @@ import {
     tagsGroupedByType,
     typeForTag,
 } from "@/lib/tag-types";
+import { useVisibleFileIdsByTag } from "@/hooks/use-visible-tag-index";
 import {
     suggestTagKits,
     type TagKitSuggestion,
@@ -71,6 +72,8 @@ import { errorMessage, plural } from "@/lib/format";
 export function ManageTagsPanel(): JSX.Element {
     const tags = useTagStore((s) => s.tags);
     const fileIdsByTag = useTagStore((s) => s.fileIdsByTag);
+    // Delete still counts archived files: it rewrites them too.
+    const visibleFileIdsByTag = useVisibleFileIdsByTag();
     const tagTypes = useTagStore((s) => s.typeConfig.types);
     const tagTypeByName = useTagStore((s) => s.typeConfig.tagTypeByName);
     const includeInKitNearnessByName = useTagStore(
@@ -137,9 +140,9 @@ export function ManageTagsPanel(): JSX.Element {
                 userTags,
                 tagTypes,
                 tagTypeByName,
-                fileIdsByTag,
+                visibleFileIdsByTag,
             ),
-        [userTags, tagTypes, tagTypeByName, fileIdsByTag],
+        [userTags, tagTypes, tagTypeByName, visibleFileIdsByTag],
     );
 
     /** Run {@link task}, surface failures as the panel error, and return whether every item succeeded. */
@@ -519,7 +522,7 @@ export function ManageTagsPanel(): JSX.Element {
                                     <ManageTagRow
                                         key={tag}
                                         tag={tag}
-                                        fileCount={fileIdsByTag.get(tag)?.size ?? 0}
+                                        fileCount={visibleFileIdsByTag.get(tag)?.size ?? 0}
                                         typeName={typeForTag(tag, tagTypeByName)}
                                         tagTypes={tagTypes}
                                         includedInKitNearness={isTagIncludedInKitNearness(

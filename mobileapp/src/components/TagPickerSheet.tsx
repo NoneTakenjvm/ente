@@ -38,6 +38,7 @@ import { isReservedTag } from "@/lib/tag-filter";
 import { cn } from "@/lib/utils";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useVisualViewportSheetLayout } from "@/hooks/use-visual-viewport-sheet-layout";
+import { useVisibleFileIdsByTag } from "@/hooks/use-visible-tag-index";
 import { useTagStore } from "@/stores/tag-store";
 import type { EnteFile } from "ente-media/file";
 
@@ -104,7 +105,7 @@ export function TagPickerSheet({
     onApply,
     onTogglePinTag,
 }: TagPickerSheetProps): JSX.Element {
-    const fileIdsByTag = useTagStore((s) => s.fileIdsByTag);
+    const fileIdsByTag = useVisibleFileIdsByTag();
     const tagTypes = useTagStore((s) => s.typeConfig.types);
     const tagTypeByName = useTagStore((s) => s.typeConfig.tagTypeByName);
     const ensureTagType = useTagStore((s) => s.ensureTagType);

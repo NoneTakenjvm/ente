@@ -25,6 +25,7 @@ import { useTagSpeedStore } from "@/stores/tag-speed-store";
 import { useScopeCounts } from "@/hooks/use-scope-counts";
 import { useTagFilterBinding } from "@/hooks/use-tag-filter-binding";
 import { useTagStore } from "@/stores/tag-store";
+import { isFileArchivedLocally } from "@/lib/visibility-outbox";
 import type { TagFilterTarget } from "@/stores/tag-store";
 import { useUIStore } from "@/stores/ui-store";
 import type { EnteFile } from "ente-media/file";
@@ -52,7 +53,11 @@ export function TagFilterBar({
     const allFiles = useLibraryStore((s) => s.allFiles);
     const knownTags = useTagStore((s) => s.tags);
     const { filter, actions } = useTagFilterBinding(filterTarget);
-    const counts = useScopeCounts(scopeCandidateFiles ?? allFiles);
+    const unarchivedFiles = useMemo(
+        () => allFiles.filter((file) => !isFileArchivedLocally(file)),
+        [allFiles],
+    );
+    const counts = useScopeCounts(scopeCandidateFiles ?? unarchivedFiles);
 
     const selectAll = useSelectionStore((s) => s.selectAll);
     const pinnedTags = useTagSpeedStore((s) => s.pinnedTags);

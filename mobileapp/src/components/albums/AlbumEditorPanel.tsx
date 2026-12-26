@@ -23,6 +23,7 @@ import { useAlbumStore } from "@/stores/album-store";
 import { useFavoritesStore } from "@/stores/favorites-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useTagStore } from "@/stores/tag-store";
+import { isFileArchivedLocally } from "@/lib/visibility-outbox";
 
 interface AlbumEditorPanelProps {
     album: QueryAlbum | undefined;
@@ -56,7 +57,12 @@ export function AlbumEditorPanel({
     const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
 
     const libraryFiles = useMemo(
-        () => sortFilesByUpload(dedupeFilesById(allFiles)),
+        () =>
+            sortFilesByUpload(
+                dedupeFilesById(allFiles).filter(
+                    (file) => !isFileArchivedLocally(file),
+                ),
+            ),
         [allFiles],
     );
 

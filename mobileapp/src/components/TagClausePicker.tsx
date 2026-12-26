@@ -25,6 +25,7 @@ import {
     findTypeModeInGroup,
     type KitFilterInput,
 } from "@/lib/tag-filter-mutations";
+import { useVisibleFileIdsByTag } from "@/hooks/use-visible-tag-index";
 import { tagFileCount } from "@/lib/tags";
 import {
     findClauseInGroup,
@@ -101,7 +102,7 @@ export function TagClausePicker({
 }: TagClausePickerProps): JSX.Element {
     const [open, setOpen] = useState(false);
     const tags = useTagStore((s) => s.tags);
-    const fileIdsByTag = useTagStore((s) => s.fileIdsByTag);
+    const fileIdsByTag = useVisibleFileIdsByTag();
     const tagTypes = useTagStore((s) => s.typeConfig.types);
     const tagTypeByName = useTagStore((s) => s.typeConfig.tagTypeByName);
     const presets = useTagSpeedStore((s) => s.presets);

@@ -97,6 +97,33 @@ export const tagIndexToMaps = (
     return { tags: index.tags, fileIdsByTag };
 };
 
+/**
+ * The index with `hidden` files dropped from every tag. Tags keep their entry,
+ * and buckets holding none of them are reused.
+ */
+export const withoutFileIds = (
+    fileIdsByTag: Map<string, Set<number>>,
+    hidden: ReadonlySet<number>,
+): Map<string, Set<number>> => {
+    if (!hidden.size) {
+        return fileIdsByTag;
+    }
+    const result = new Map(fileIdsByTag);
+    for (const [tag, ids] of fileIdsByTag) {
+        let kept: Set<number> | undefined;
+        for (const id of hidden) {
+            if (ids.has(id)) {
+                kept ??= new Set(ids);
+                kept.delete(id);
+            }
+        }
+        if (kept) {
+            result.set(tag, kept);
+        }
+    }
+    return result;
+};
+
 /** Number of files tagged with a given name. */
 export const tagFileCount = (
     tag: string,
