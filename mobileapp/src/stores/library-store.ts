@@ -22,10 +22,10 @@ import {
     type DedupGroupSelection,
 } from "@/lib/dedup-prune";
 import type { CollectionFilesContext } from "@/core/api/collection-files";
-import { planLibraryFilePatches, patchFilesInLibrary } from "@/lib/library-file-patch";
+import { newerMetadata, planLibraryFilePatches, patchFilesInLibrary } from "@/lib/library-file-patch";
 import { buildFileIndexById } from "@/lib/library-file-index";
-import { applyTagMutator, fileWithOrganizerTags, mergeTagNames, removeTagNames, replaceTagName, tagsForFile, type TagMutator } from "@/lib/tag-writes";
-import { extractTags } from "@/lib/tags";
+import { addTagNames, applyTagMutator, fileWithOrganizerTags, mergeTagNames, removeTagNames, replaceTagName, tagsEqual, tagsForFile, type TagMutator } from "@/lib/tag-writes";
+import { extractTags, isSystemTag } from "@/lib/tags";
 import type { TagFilterGroup } from "@/lib/tag-filter";
 import { removeTagFromTree, renameTagInTree } from "@/lib/tag-filter-mutations";
 import {
@@ -83,7 +83,6 @@ import {
     applyOutboxVisibilityToFiles,
     ensureVisibilityOutboxHydrated,
     getVisibilityOutboxEntries,
-    reconcileVisibilityOutboxWithFiles,
     removeVisibilityOutboxEntries,
     isFileArchivedLocally,
 } from "@/lib/visibility-outbox";
@@ -114,6 +113,7 @@ import {
 import { useAlbumStore } from "./album-store";
 import { useMediaJobStore } from "./media-job-store";
 import { syncPeople, usePeopleStore } from "./people-store";
+import { useSelectionStore } from "./selection-store";
 import { useSettingsStore } from "./settings-store";
 import { useTagSpeedStore } from "./tag-speed-store";
 import { useTagStore } from "./tag-store";
@@ -131,7 +131,7 @@ import { isFileFavorited } from "@/lib/favorites";
 import type { CompressMediaResult } from "@/lib/transcode/compress-media";
 import type { RotationDegrees } from "@/lib/rotate";
 import type { CroppedVideoResult } from "@/lib/video-edit";
-import { ItemVisibility } from "ente-media/file-metadata";
+import { ItemVisibility, isArchivedFile } from "ente-media/file-metadata";
 import { errorMessage } from "@/lib/format";
 
 export type SyncStatus =
@@ -151,6 +151,11 @@ interface LibraryState {
     syncProgress: { current: number; total: number };
     syncError: string | undefined;
     getFileById: (fileId: number) => EnteFile | undefined;
+    /**
+     * Like {@link getFileById}, but the id of a file that an edit replaced
+     * this session leads to the file that took its place.
+     */
+    getCurrentFile: (fileId: number) => EnteFile | undefined;
     bootstrapFromCache: () => Promise<boolean>;
     syncRemote: () => Promise<void>;
     /**
@@ -266,6 +271,13 @@ interface LibraryState {
     reset: () => void;
 }
 
+/**
+ * Files already trashed because an edit replaces them, until the edited copy
+ * takes their place. A sync keeps their rows, which can still be tagged and are
+ * where the copy gets its tags from.
+ */
+const replacingIds = new Set<number>();
+
 const excludeLocallyTrashedFiles = (
     files: EnteFile[],
     extraTrashedIds?: Iterable<number>,
@@ -277,27 +289,49 @@ const excludeLocallyTrashedFiles = (
     if (trashedIds.size === 0) {
         return files;
     }
-    return files.filter((file) => !trashedIds.has(file.id));
+    return files.filter(
+        (file) => !trashedIds.has(file.id) || replacingIds.has(file.id),
+    );
 };
 
 /**
- * Keep files appended locally (uploads, derived replaces) while a pull was in
- * flight — the pull started from a snapshot that predates them.
+ * Bring a finished pull up to date with local changes made while it ran, since
+ * it started from a snapshot that predates them. Files the pull did not touch
+ * and those in {@link replacingIds} keep their live copy, and files appended
+ * meanwhile (uploads, derived replaces) are added.
  */
-const withFilesAddedDuringPull = (
+const withLocalChangesDuringPull = (
     pulled: EnteFile[],
     snapshot: EnteFile[],
     live: EnteFile[],
 ): EnteFile[] => {
-    const knownIds = new Set<number>();
-    for (const file of snapshot) {
-        knownIds.add(file.id);
-    }
-    for (const file of pulled) {
-        knownIds.add(file.id);
-    }
-    const added = live.filter((file) => !knownIds.has(file.id));
-    return added.length ? [...pulled, ...added] : pulled;
+    const untouched = new Set(snapshot);
+    const liveById = new Map(live.map((file) => [file.id, file]));
+    const snapshotIds = new Set(snapshot.map((file) => file.id));
+    const pulledIds = new Set(pulled.map((file) => file.id));
+    return [
+        ...pulled.map((file) => {
+            const liveFile = liveById.get(file.id);
+            if (!liveFile) {
+                return file;
+            }
+            if (untouched.has(file) || replacingIds.has(file.id)) {
+                return liveFile;
+            }
+            return {
+                ...file,
+                magicMetadata: newerMetadata(
+                    file.magicMetadata,
+                    liveFile.magicMetadata,
+                ),
+            };
+        }),
+        ...live.filter(
+            ({ id }) =>
+                !pulledIds.has(id) &&
+                (!snapshotIds.has(id) || replacingIds.has(id)),
+        ),
+    ];
 };
 
 /**
@@ -417,6 +451,15 @@ const requireFile = (get: () => LibraryState, fileId: number): EnteFile => {
     }
     return file;
 };
+
+/** Ids of the photos as they are now, see {@link LibraryState.getCurrentFile}. */
+const currentFileIds = (
+    get: () => LibraryState,
+    fileIds: number[],
+): Set<number> =>
+    new Set(
+        fileIds.flatMap((fileId) => get().getCurrentFile(fileId)?.id ?? []),
+    );
 
 const requireCollection = (
     get: () => LibraryState,
@@ -581,17 +624,20 @@ const removeFilesFromLibrary = async (
 ): Promise<void> => {
     const removedIds = new Set(fileIds);
     const { allFiles } = get();
-    const nextFiles = allFiles.filter((file) => !removedIds.has(file.id));
+    // A sync can pull the replacement before it takes its slot here.
+    const nextFiles = allFiles.filter(
+        (file) => !removedIds.has(file.id) && file.id !== replacement?.id,
+    );
     if (replacement) {
         const slot = allFiles.findIndex((file) => removedIds.has(file.id));
         nextFiles.splice(slot >= 0 ? slot : nextFiles.length, 0, replacement);
     }
     commitAllFiles(set, nextFiles);
-    await saveEncryptedFilesSharded(nextFiles, getSessionCacheKey());
     useTagStore.getState().applyLibraryFilesChange({
         removedFileIds: removedIds,
         addedFiles: replacement ? [replacement] : [],
     });
+    await saveEncryptedFilesSharded(nextFiles, getSessionCacheKey());
     useFavoritesStore.getState().removeTrashedFileIds(fileIds);
     await Promise.all([
         removeFavoriteOutboxForFileIds(fileIds),
@@ -602,11 +648,22 @@ const removeFilesFromLibrary = async (
     ]);
 };
 
+/** Ids of files that an edit replaced this session → the new upload's id. */
+const replacementIds = new Map<number, number>();
+
+/**
+ * Trash {@link sourceFile} and put {@link uploaded}, the edited copy of it, in
+ * its place, along with everything that refers to the source by id.
+ *
+ * @param buildTags the new file's tags, given the source. Run again here,
+ * because the source can be tagged while the upload runs.
+ */
 const replaceSourceWithCompressed = async (
     set: (partial: Partial<LibraryState>) => void,
     get: () => LibraryState,
     sourceFile: EnteFile,
     uploaded: EnteFile,
+    buildTags: (source: EnteFile) => string[],
 ): Promise<EnteFile> => {
     const core = getEnteCore();
     const userId = core.getUserID();
@@ -620,15 +677,55 @@ const replaceSourceWithCompressed = async (
         favoritesStore.unsyncedFavoriteUpdates,
     );
 
-    await core.moveFilesToTrash([sourceFile]);
-
     const sourceId = sourceFile.id;
-    await useTrashStore.getState().seedTrashedFiles([sourceFile]);
-    await remapOutboxesAfterReplace(sourceId, uploaded.id);
+    replacingIds.add(sourceId);
+    try {
+        await core.moveFilesToTrash([sourceFile]);
+        await useTrashStore.getState().seedTrashedFiles([sourceFile]);
+        await remapOutboxesAfterReplace(sourceId, uploaded.id);
+    } finally {
+        replacingIds.delete(sourceId);
+    }
     registerShuffleFileSubstitution(sourceId, uploaded.id);
     useUIStore.getState().substituteMediaShuffleFileId(sourceId, uploaded.id);
     useMediaJobStore.getState().replaceFile(sourceId, uploaded.id);
-    await removeFilesFromLibrary(set, get, [sourceId], uploaded);
+    useSelectionStore.getState().replaceFile(sourceId, uploaded.id);
+
+    const { getCurrentFile, getFileById } = get();
+    const source = getCurrentFile(sourceId) ?? sourceFile;
+    // A sync can list the new file before this swap, so it may have edits too.
+    let replacement = getFileById(uploaded.id) ?? uploaded;
+    const replacementTags = extractTags(replacement);
+    const uploadedTags = extractTags(uploaded);
+    const intendedTags = removeTagNames(
+        addTagNames(
+            buildTags(source),
+            ...replacementTags.filter((tag) => !uploadedTags.includes(tag)),
+        ),
+        ...uploadedTags.filter(
+            (tag) => !isSystemTag(tag) && !replacementTags.includes(tag),
+        ),
+    );
+    if (
+        !tagsEqual(intendedTags, replacementTags) ||
+        getTagOutboxEntry(uploaded.id)
+    ) {
+        replacement = fileWithOrganizerTags(replacement, intendedTags);
+        enqueueTagOutboxEntries([{ fileId: uploaded.id, intendedTags }]);
+        requestTagOutboxFlush();
+    }
+    const isArchived = isFileArchivedLocally(source);
+    if (isArchived !== isArchivedFile(replacement)) {
+        const visibility = isArchived ?
+            ItemVisibility.archived :
+            ItemVisibility.visible;
+        replacement = applyOptimisticVisibility(replacement, visibility);
+        void upsertVisibilityOutboxEntry(uploaded.id, visibility).then(
+            requestTagOutboxFlush,
+        );
+    }
+    replacementIds.set(sourceId, uploaded.id);
+    await removeFilesFromLibrary(set, get, [sourceId], replacement);
     // Caught: a throw here would make the derived-replace queue retry and
     // upload a duplicate.
     const { carryOverOrganizerClip } = await import("@/lib/organizer-clip-sync");
@@ -648,7 +745,7 @@ const replaceSourceWithCompressed = async (
         await get().batchSetFavorite([uploaded.id], true);
     }
 
-    return uploaded;
+    return replacement;
 };
 
 const uploadCroppedAndReplace = async (
@@ -657,6 +754,7 @@ const uploadCroppedAndReplace = async (
     sourceFile: EnteFile,
     croppedBytes: Uint8Array,
     dimensions: { width: number; height: number },
+    buildTags: (source: EnteFile) => string[],
 ): Promise<EnteFile> => {
     const uploaded = await getEnteCore().uploadCroppedImage(
         sourceFile,
@@ -664,7 +762,7 @@ const uploadCroppedAndReplace = async (
         requireCollection(get, sourceFile.collectionID),
         dimensions,
         croppedReplaceTitle(sourceFile),
-        buildCroppedOrganizerTags(sourceFile),
+        buildTags(sourceFile),
     );
 
     return replaceSourceWithCompressed(
@@ -672,6 +770,7 @@ const uploadCroppedAndReplace = async (
         get,
         sourceFile,
         uploaded,
+        buildTags,
     );
 };
 
@@ -701,6 +800,7 @@ const uploadEditedVideoAndReplace = async (
         get,
         sourceFile,
         uploaded,
+        buildCroppedOrganizerTags,
     );
 };
 
@@ -806,6 +906,14 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
         const { allFiles, fileIndexById } = get();
         const index = fileIndexById.get(fileId);
         return index === undefined ? undefined : allFiles[index];
+    },
+
+    getCurrentFile: (fileId: number): EnteFile | undefined => {
+        const file = get().getFileById(fileId);
+        const replacementId = replacementIds.get(fileId);
+        return file || replacementId === undefined ?
+            file :
+            get().getCurrentFile(replacementId);
     },
 
     bootstrapFromCache: async (): Promise<boolean> => {
@@ -956,17 +1064,16 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
                         collections,
                         allFiles,
                     );
-                    await reconcileVisibilityOutboxWithFiles(allFiles);
                     // Read live state after the awaits above so uploads and acked
                     // tag writes that landed during the pull are kept.
                     const liveFiles = get().allFiles;
-                    allFiles = applyOutboxTagsToFiles(allFiles);
-                    allFiles = mergeAheadOrganizerTags(allFiles, liveFiles);
-                    allFiles = withFilesAddedDuringPull(
+                    allFiles = withLocalChangesDuringPull(
                         allFiles,
                         filesBeforePull,
                         liveFiles,
                     );
+                    allFiles = applyOutboxTagsToFiles(allFiles);
+                    allFiles = mergeAheadOrganizerTags(allFiles, liveFiles);
                     allFiles = applyOutboxVisibilityToFiles(allFiles);
                     allFiles = excludeLocallyTrashedFiles(allFiles);
                     useTagStore.getState().rebuildFromFiles(allFiles);
@@ -1081,8 +1188,21 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
         if (!updated.length) {
             return;
         }
+        const { allFiles, fileIndexById, getFileById } = get();
         const resolvedById = new Map<number, EnteFile>();
-        for (const remote of updated) {
+        for (const written of updated) {
+            const live = getFileById(written.id);
+            const remote: EnteFile = {
+                ...written,
+                magicMetadata: newerMetadata(
+                    written.magicMetadata,
+                    live?.magicMetadata,
+                ),
+                pubMagicMetadata: newerMetadata(
+                    written.pubMagicMetadata,
+                    live?.pubMagicMetadata,
+                ),
+            };
             const outboxEntry = getTagOutboxEntry(remote.id);
             resolvedById.set(
                 remote.id,
@@ -1092,7 +1212,6 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
             );
         }
 
-        const { allFiles, fileIndexById } = get();
         commitFilePatches(
             set,
             get,
@@ -1104,7 +1223,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
         fileId: number,
         mutator: TagMutator,
     ): Promise<void> => {
-        const file = get().getFileById(fileId);
+        const file = get().getCurrentFile(fileId);
         if (!file) {
             throw new Error(`File ${fileId} not found`);
         }
@@ -1114,7 +1233,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
             return;
         }
 
-        enqueueTagOutboxEntries([{ fileId, intendedTags }]);
+        enqueueTagOutboxEntries([{ fileId: file.id, intendedTags }]);
         requestTagOutboxFlush();
     },
 
@@ -1346,6 +1465,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
                     get,
                     source,
                     uploadedMedia,
+                    buildCompressedOrganizerTags,
                 );
             },
         );
@@ -1386,17 +1506,23 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
             rotated.bytes,
             { width: rotated.width, height: rotated.height },
             rotatedReplaceTitle(file),
-            buildRotatedOrganizerTags(file),
         );
 
-        const previousTags = extractTags(file);
-        const intendedTags = extractTags(updated);
-        commitFilePatches(set, get, new Map([[updated.id, updated]]));
-        useTagStore.getState().applyFileTags(
-            updated.id,
-            intendedTags,
-            previousTags,
-        );
+        // Tags and archive state can change while the upload runs, so both
+        // come from the library's copy.
+        const liveFile = get().getFileById(fileId) ?? file;
+        const intendedTags = buildRotatedOrganizerTags(liveFile);
+        if (
+            applyOptimisticFileTags(
+                set,
+                get,
+                { ...updated, magicMetadata: liveFile.magicMetadata },
+                intendedTags,
+            )
+        ) {
+            enqueueTagOutboxEntries([{ fileId, intendedTags }]);
+            requestTagOutboxFlush();
+        }
         await invalidateThumbnailCache(updated.id);
         await removePhashEntry(updated.id);
         const { usePhashIndexStore } = await import("@/stores/phash-index-store");
@@ -1421,6 +1547,10 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
         options?: { autoCropped?: boolean; sourceBytes?: Uint8Array },
     ): { optimisticFile: EnteFile; finalize: Promise<EnteFile> } => {
         const file = requireFile(get, fileId);
+        const buildTags = (source: EnteFile): string[] =>
+            buildCroppedOrganizerTags(source, {
+                autoCropped: options?.autoCropped,
+            });
 
         // Callers that already decoded the source pass it to skip a re-download.
         const previousOverride =
@@ -1429,9 +1559,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
             set,
             get,
             file,
-            buildCroppedOrganizerTags(file, {
-                autoCropped: options?.autoCropped,
-            }),
+            buildTags(file),
         );
         if (!optimisticFile) {
             throw new Error(`File ${fileId} not found`);
@@ -1477,6 +1605,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
                         requireFile(get, replaceFileId),
                         bytes,
                         dims,
+                        buildTags,
                     ),
             );
         })();
@@ -1650,14 +1779,8 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
         fileIds: number[],
         mutator: TagMutator,
     ): Promise<BatchTagResult> => {
-        const uniqueIds = [...new Set(fileIds)];
-        if (!uniqueIds.length) {
-            return { succeeded: 0, failed: 0, errors: [] };
-        }
-
-        const { allFiles } = get();
-        const idSet = new Set(uniqueIds);
-        const files = allFiles.filter((file) => idSet.has(file.id));
+        const idSet = currentFileIds(get, fileIds);
+        const files = get().allFiles.filter((file) => idSet.has(file.id));
         if (!files.length) {
             return { succeeded: 0, failed: 0, errors: [] };
         }
@@ -1687,7 +1810,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
         fileIds: number[],
         isFavorite: boolean,
     ): Promise<void> => {
-        const idSet = new Set(fileIds);
+        const idSet = currentFileIds(get, fileIds);
         if (!idSet.size) {
             return;
         }
@@ -1747,7 +1870,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
             ItemVisibility.visible;
         const { getFileById } = get();
         const patches = new Map<number, EnteFile>();
-        for (const fileId of new Set(fileIds)) {
+        for (const fileId of currentFileIds(get, fileIds)) {
             const file = getFileById(fileId);
             if (file && isFileArchivedLocally(file) !== archived) {
                 patches.set(fileId, applyOptimisticVisibility(file, visibility));
@@ -1777,6 +1900,7 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
         clearTimeout(uploadedFilesCommitTimer);
         uploadedFilesCommitTimer = undefined;
         pendingUploadedFiles = [];
+        replacementIds.clear();
         useFavoritesStore.getState().reset();
         set(initialState);
     },

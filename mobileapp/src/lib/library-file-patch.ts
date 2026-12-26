@@ -1,7 +1,6 @@
 import type { EnteFile } from "ente-media/file";
 import { extractTags } from "@/lib/tags";
 import { tagsEqual } from "@/lib/tag-writes";
-import { isFileArchivedLocally } from "@/lib/visibility-outbox";
 
 /**
  * Replace library slots in one shallow copy. The input array is never mutated,
@@ -48,8 +47,22 @@ export const patchFilesInLibrary = (
 };
 
 /**
+ * The newer of two copies of a file's private or public metadata. A sync and an
+ * accepted write both start from an older copy of the file, and other changes to
+ * it can land while they run.
+ *
+ * @param live the library's copy, kept when the versions are equal because it
+ * can hold an edit that is not saved yet
+ */
+export const newerMetadata = <T extends { version: number }>(
+    incoming: T | undefined,
+    live: T | undefined,
+): T | undefined =>
+    (incoming?.version ?? 0) > (live?.version ?? 0) ? incoming : live;
+
+/**
  * Pick which resolved remote file patches differ from the local library
- * snapshot in tags, archive state or pubMagicMetadata version.
+ * snapshot in tags or in the version of their public or private metadata.
  *
  * Only the patched slots are visited.
  *
@@ -70,7 +83,8 @@ export const planLibraryFilePatches = (
         const file = allFiles[index]!;
         if (
             tagsEqual(extractTags(file), extractTags(patch)) &&
-            isFileArchivedLocally(file) === isFileArchivedLocally(patch) &&
+            (file.magicMetadata?.version ?? 0) ===
+                (patch.magicMetadata?.version ?? 0) &&
             (file.pubMagicMetadata?.version ?? 0) ===
                 (patch.pubMagicMetadata?.version ?? 0)
         ) {

@@ -32,7 +32,6 @@ import {
     fileUploadSortTime,
     updatePublicMetadata,
 } from "../metadata";
-import { buildOrganizerUpdate } from "@/lib/tag-writes";
 
 interface UploadJpegOptions {
     title: string;
@@ -266,8 +265,6 @@ interface UpdateImageInPlaceOptions {
     title: string;
     width: number;
     height: number;
-    /** Organizer tags to merge into existing public magic metadata. */
-    organizerTags: string[];
 }
 
 /**
@@ -275,8 +272,9 @@ interface UpdateImageInPlaceOptions {
  *
  * Updates encrypted metadata (hash / title / modificationTime, keeping the
  * capture location and every other existing key), then
- * merges dimensions + organizer tags into existing public magic metadata so
- * captions and other fields are preserved.
+ * merges the dimensions into existing public magic metadata so captions and
+ * other fields are preserved. Organizer tags are left to the tag outbox: they
+ * can change while this uploads.
  */
 const updateImageBytesInPlace = async (
     http: HttpClient,
@@ -351,7 +349,6 @@ const updateImageBytesInPlace = async (
         uploadedAt: fileUploadSortTime(sourceFile),
         w: ensureInteger(options.width),
         h: ensureInteger(options.height),
-        ...buildOrganizerUpdate(options.organizerTags),
     });
 
     return updated;
@@ -366,13 +363,11 @@ export const updateRotatedImageInPlace = async (
     jpegBytes: Uint8Array,
     dimensions: { width: number; height: number },
     title: string,
-    organizerTags: string[],
 ): Promise<EnteFile> =>
     updateImageBytesInPlace(http, sourceFile, jpegBytes, {
         title,
         width: dimensions.width,
         height: dimensions.height,
-        organizerTags,
     });
 
 export interface UploadLocalImageOptions {

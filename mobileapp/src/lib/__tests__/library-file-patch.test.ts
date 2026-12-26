@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EnteFile } from "ente-media/file";
 import { ItemVisibility } from "ente-media/file-metadata";
 import {
+    newerMetadata,
     planLibraryFilePatches,
     patchFilesInLibrary,
 } from "@/lib/library-file-patch";
@@ -88,7 +89,41 @@ describe("patchFilesInLibrary", () => {
     });
 });
 
+describe("newerMetadata", () => {
+    const live = { version: 2 };
+
+    it("takes the incoming copy only when its version is higher", () => {
+        const higher = { version: 3 };
+        expect(newerMetadata(higher, live)).toBe(higher);
+        expect(newerMetadata({ version: 1 }, live)).toBe(live);
+    });
+
+    it("keeps the live copy when the versions are equal", () => {
+        expect(newerMetadata({ version: 2 }, live)).toBe(live);
+    });
+
+    it("counts a missing copy as version 0", () => {
+        expect(newerMetadata(undefined, live)).toBe(live);
+        expect(newerMetadata(live, undefined)).toBe(live);
+        expect(newerMetadata({ version: 0 }, undefined)).toBeUndefined();
+    });
+});
+
 describe("planLibraryFilePatches", () => {
+    it("plans a patch when only the private metadata version goes up", () => {
+        const local = stubFile(1, ["a"], 1, true);
+        const remote: EnteFile = {
+            ...local,
+            magicMetadata: { ...local.magicMetadata!, version: 2 },
+        };
+        const plan = planLibraryFilePatches(
+            [local],
+            new Map([[1, remote]]),
+            new Map([[1, 0]]),
+        );
+        expect(plan.get(1)).toBe(remote);
+    });
+
     it("plans a patch when only the pubMagic version advances", () => {
         const local = stubFile(1, ["a", "b"], 1);
         const remote = stubFile(1, ["a", "b"], 2);

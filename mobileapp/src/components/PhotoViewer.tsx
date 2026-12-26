@@ -220,16 +220,16 @@ export const PhotoViewer = memo(function PhotoViewer({
 
     const viewerFileId = file?.id;
     const storeFile = useLibraryStore((s) =>
-        viewerFileId === undefined ? undefined : s.getFileById(viewerFileId));
+        viewerFileId === undefined ? undefined : s.getCurrentFile(viewerFileId));
     const displayFile = storeFile ?? file;
     const batchSetFavorite = useLibraryStore((s) => s.batchSetFavorite);
     const batchSetArchived = useLibraryStore((s) => s.batchSetArchived);
     const revertLastEdit = useLibraryStore((s) => s.revertLastEdit);
     const moveFilesToTrash = useLibraryStore((s) => s.moveFilesToTrash);
     const isFavorite = useFavoritesStore((s) =>
-        file ? s.favoriteFileIds.has(file.id) : false);
+        displayFile ? s.favoriteFileIds.has(displayFile.id) : false);
     const favoritePending = useFavoritesStore((s) =>
-        file ? s.pendingFavoriteFileIds.has(file.id) : false);
+        displayFile ? s.pendingFavoriteFileIds.has(displayFile.id) : false);
     const isArchived = file ? isFileArchivedLocally(displayFile ?? file) : false;
     const canRevertEdit = file ? hasEditHistory(file.id) : false;
     const knownTags = useTagStore((s) => s.tags);
@@ -260,7 +260,7 @@ export const PhotoViewer = memo(function PhotoViewer({
 
     const syncSessionFile = useCallback(
         (fileId: number): void => {
-            const updated = useLibraryStore.getState().getFileById(fileId);
+            const updated = useLibraryStore.getState().getCurrentFile(fileId);
             if (updated) {
                 replaceSessionFile(fileId, updated);
             }
@@ -581,14 +581,14 @@ export const PhotoViewer = memo(function PhotoViewer({
     };
 
     const handleConfirmDelete = (): void => {
-        if (!file) {
+        if (!file || !displayFile) {
             return;
         }
         const deletedId = file.id;
         const deletedIndex = currentIndexRef.current;
         setDeleteBusy(true);
         setDeleteError(undefined);
-        void moveFilesToTrash([deletedId])
+        void moveFilesToTrash([displayFile.id])
             .then(() => {
                 if (!viewerActiveRef.current) {
                     return;

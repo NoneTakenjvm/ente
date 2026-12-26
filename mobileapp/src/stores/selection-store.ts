@@ -37,6 +37,8 @@ interface SelectionState {
     selectAll: (fileIds: number[]) => void;
     clear: () => void;
     pruneToVisible: (visibleIds: Set<number>) => void;
+    /** Keep a photo selected when an edit replaces it with a new upload. */
+    replaceFile: (oldId: number, newId: number) => void;
     setStampTags: (tags: string[]) => void;
     toggleStampTag: (tag: string) => void;
     setStampPickMode: (mode: StampPickMode) => void;
@@ -150,6 +152,16 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
             }
             return { selectedIds: pruned };
         });
+    },
+
+    replaceFile: (oldId: number, newId: number): void => {
+        set((state) =>
+            state.selectedIds.includes(oldId) ?
+                {
+                    selectedIds: state.selectedIds.map((id) =>
+                        id === oldId ? newId : id),
+                } :
+                state);
     },
 
     setStampTags: (tags: string[]): void => {

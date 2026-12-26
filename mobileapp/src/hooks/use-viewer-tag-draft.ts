@@ -8,9 +8,8 @@ import {
     applyTagMutator,
     normalizeTagName,
     removeTagNames,
-    tagsEqual,
 } from "@/lib/tag-writes";
-import { extractTags, extractUserTags, isSystemTag } from "@/lib/tags";
+import { extractTags, extractUserTags } from "@/lib/tags";
 import { useLibraryStore } from "@/stores/library-store";
 import type { EnteFile } from "ente-media/file";
 
@@ -68,28 +67,28 @@ export function useViewerTagDraft(
             setShowTagPicker(false);
             return;
         }
-        const fileId = draftFile.id;
+        // An edit can replace the file while the sheet is open.
         const latestFile =
-            useLibraryStore.getState().getFileById(fileId) ?? draftFile;
-        const intendedTags =
-            stagedTagsRef.current ?? extractUserTags(latestFile);
+            useLibraryStore.getState().getCurrentFile(draftFile.id) ??
+            draftFile;
+        const fileId = latestFile.id;
+        const baseline = tagBaselineRef.current;
+        const staged = stagedTagsRef.current ?? baseline;
+        const added = staged.filter((tag) => !baseline.includes(tag));
+        const removed = baseline.filter((tag) => !staged.includes(tag));
         setShowTagPicker(false);
-        if (tagsEqual(tagBaselineRef.current, intendedTags)) {
-            stagedTagsRef.current = null;
-            setStagedTags(null);
+        stagedTagsRef.current = null;
+        setStagedTags(null);
+        if (added.length === 0 && removed.length === 0) {
             return;
         }
 
         setTagSaveBusy(true);
         setTagError(undefined);
-        stagedTagsRef.current = null;
-        setStagedTags(null);
-        tagBaselineRef.current = intendedTags;
 
-        const mutator = (current: string[]): string[] => [
-            ...current.filter((tag) => isSystemTag(tag)),
-            ...intendedTags,
-        ];
+        // Only the changes: the photo can have got other tags meanwhile.
+        const mutator = (current: string[]): string[] =>
+            addTagNames(removeTagNames(current, ...removed), ...added);
         // Enqueue before yielding so a kill during rAF cannot void the draft.
         enqueueTagOutboxEntries([
             {
@@ -104,10 +103,10 @@ export function useViewerTagDraft(
             startTransition(() => {
                 void updateTagsOnFile(fileId, mutator)
                     .then(() => {
-                        syncSessionFile(fileId);
+                        syncSessionFile(draftFile.id);
                     })
                     .catch((error: unknown) => {
-                        syncSessionFile(fileId);
+                        syncSessionFile(draftFile.id);
                         setTagError(errorMessage(error, "Could not save tags"));
                     })
                     .finally(() => {

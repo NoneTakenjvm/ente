@@ -394,7 +394,6 @@ export class EnteCore {
         jpegBytes: Uint8Array,
         dimensions: { width: number; height: number },
         title: string,
-        organizerTags: string[],
     ): Promise<EnteFile> {
         const { updateRotatedImageInPlace: updateRotatedImageInPlaceToRemote } =
             await import("./upload/upload-image");
@@ -404,7 +403,6 @@ export class EnteCore {
             jpegBytes,
             dimensions,
             title,
-            organizerTags,
         );
     }
 

@@ -67,28 +67,6 @@ export const remapVisibilityOutboxFileId = (
         fileId: toFileId,
     }));
 
-export const reconcileVisibilityOutboxWithFiles = async (
-    files: EnteFile[],
-): Promise<void> => {
-    if (outbox.size() === 0) {
-        return;
-    }
-    const filesById = new Map(files.map((file) => [file.id, file]));
-    const verifiedIds: number[] = [];
-    for (const entry of outbox.entries()) {
-        const file = filesById.get(entry.fileId);
-        if (!file) {
-            continue;
-        }
-        const archived = isArchivedFile(file);
-        const intendedArchived = entry.visibility === ItemVisibility.archived;
-        if (archived === intendedArchived) {
-            verifiedIds.push(entry.fileId);
-        }
-    }
-    await removeVisibilityOutboxEntries(verifiedIds);
-};
-
 /**
  * Apply pending archive intents onto files for local display.
  */

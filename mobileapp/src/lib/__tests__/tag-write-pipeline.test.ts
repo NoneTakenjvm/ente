@@ -100,6 +100,25 @@ describe("writeAndVerifyTagsBatch", () => {
         expect(result.pending).toHaveLength(0);
     });
 
+    it("falls back to per-file writes when one file refuses the batch", async () => {
+        const mine = stubFile(1, []);
+        const theirs = stubFile(2, []);
+        putFilesPublicMetadata.mockRejectedValue(httpError(403));
+        mergePublicMetadata.mockImplementation(
+            (_http: unknown, file: EnteFile) =>
+                file.id === theirs.id ?
+                    Promise.reject(httpError(403)) :
+                    Promise.resolve(file),
+        );
+
+        const result = await run([item(mine, ["a"]), item(theirs, ["a"])]);
+
+        expect(putFilesPublicMetadata).toHaveBeenCalledTimes(1);
+        expect(mergePublicMetadata).toHaveBeenCalledTimes(2);
+        expect(result.verified).toEqual([mine]);
+        expect(result.pending).toEqual([theirs]);
+    });
+
     it("marks a file pending when its per-file write fails", async () => {
         const file = stubFile(1, []);
         putFilesPublicMetadata.mockRejectedValue(httpError(409));

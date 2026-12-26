@@ -36,11 +36,18 @@ const transportRetry = {
 };
 
 /**
+ * True when the server turned a whole chunk down because of single files in it:
+ * a version conflict (409), or a photo someone else added to the album (403).
+ */
+const isRefusedOverOneFile = (error: unknown): boolean =>
+    isHTTPErrorWithStatus(error, 409) || isHTTPErrorWithStatus(error, 403);
+
+/**
  * Write organizer tags for many files using Ente's batch metadata API.
  *
- * One PUT per chunk. If the chunk hits a version conflict it falls back to
- * per-file writes that refetch and re-merge on conflict. A PUT the server
- * accepts is authoritative: the written files are returned as `verified`
+ * One PUT per chunk. If the server refuses the chunk over one of its files it
+ * falls back to per-file writes that refetch and re-merge on conflict. A PUT the
+ * server accepts is authoritative: the written files are returned as `verified`
  * without a refetch. Files whose write failed come back as `pending`.
  */
 export const writeAndVerifyTagsBatch = async (
@@ -77,7 +84,7 @@ export const writeAndVerifyTagsBatch = async (
                 );
                 report(chunk.length);
             } catch (error) {
-                if (!isHTTPErrorWithStatus(error, 409)) {
+                if (!isRefusedOverOneFile(error)) {
                     pending.push(...chunk.map(({ file }) => file));
                     report(chunk.length);
                     return;
