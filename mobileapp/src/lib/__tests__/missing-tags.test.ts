@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
     findMissingTags,
     groupMissingTags,
+    limitMissingTagGroups,
     missingTagKey,
 } from "@/lib/missing-tags";
 import {
@@ -65,6 +66,20 @@ describe("groupMissingTags", () => {
             new Set(),
         );
         expect(groups.map(({ tag }) => tag)).toEqual(["big", "ant", "zoo"]);
+    });
+});
+
+describe("limitMissingTagGroups", () => {
+    it("keeps the order and drops groups without a listed photo", () => {
+        const groups = [
+            { tag: "dog", fileIds: [3, 1, 2] },
+            { tag: "cat", fileIds: [4] },
+            { tag: "sea", fileIds: [2] },
+        ];
+        expect(limitMissingTagGroups(groups, new Set([2, 3]))).toEqual([
+            { tag: "dog", fileIds: [3, 2] },
+            { tag: "sea", fileIds: [2] },
+        ]);
     });
 });
 

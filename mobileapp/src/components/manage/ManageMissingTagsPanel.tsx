@@ -1,6 +1,7 @@
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useMemo, useState, type JSX } from "react";
 import { Check } from "lucide-react";
 import { toast } from "sonner";
+import { ManageTagFilterToolbar } from "@/components/manage/ManageTagFilterToolbar";
 import { ThumbnailImage } from "@/components/ThumbnailImage";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -11,19 +12,25 @@ import {
     EmptyHeader,
     EmptyTitle,
 } from "@/components/ui/empty";
+import { useScopeCounts } from "@/hooks/use-scope-counts";
+import { useTagFilterDraft } from "@/hooks/use-tag-filter-draft";
 import { errorMessage, plural } from "@/lib/format";
 import {
     findMissingTags,
+    limitMissingTagGroups,
     missingTagKey,
     persistMissingTagDismissals,
     type MissingTagGroup,
 } from "@/lib/missing-tags";
 import { bulkAddTags } from "@/lib/tag-bulk-actions";
 import { currentDetectorLibrary } from "@/lib/tag-detector-job";
+import { filterFilesByTags } from "@/lib/tag-filter";
 import { cn } from "@/lib/utils";
 import { useEmbeddingIndexStore } from "@/stores/embedding-index-store";
+import { useFavoritesStore } from "@/stores/favorites-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useMissingTagDismissalStore } from "@/stores/missing-tag-dismissal-store";
+import { useTagStore } from "@/stores/tag-store";
 import type { EnteFile } from "ente-media/file";
 
 /** Photos shown per tag; the next ones appear once these are handled. */
@@ -31,6 +38,8 @@ const photosPerGroup = 24;
 
 /** Tag cards shown per page. */
 const groupPageSize = 20;
+
+const noGroups: MissingTagGroup[] = [];
 
 type CheckState =
     { status: "checking" } |
@@ -80,11 +89,19 @@ const saveDismissals = async (keys: string[]): Promise<void> => {
 
 /**
  * Tagged photos that probably lack a tag, grouped by tag, to confirm or
- * dismiss a group at a time.
+ * dismiss a group at a time. The filter only limits which photos are
+ * suggested; tags are still learned from the whole library.
  */
 export function ManageMissingTagsPanel(): JSX.Element {
     const allFiles = useLibraryStore((s) => s.allFiles);
     const fileIndexById = useLibraryStore((s) => s.fileIndexById);
+    const favoriteFileIds = useFavoritesStore((s) => s.favoriteFileIds);
+    const fileIdsByTag = useTagStore((s) => s.fileIdsByTag);
+    const includeInEffectsPresenceByName = useTagStore(
+        (s) => s.typeConfig.includeInEffectsPresenceByName,
+    );
+    const tagTypeByName = useTagStore((s) => s.typeConfig.tagTypeByName);
+    const { filter, actions } = useTagFilterDraft();
 
     const [run, setRun] = useState<number>(0);
     const [check, setCheck] = useState<CheckState>({ status: "checking" });
@@ -115,6 +132,35 @@ export function ManageMissingTagsPanel(): JSX.Element {
             superseded = true;
         };
     }, [run]);
+
+    const foundGroups = check.status === "done" ? check.groups : noGroups;
+    const suggestedFiles = useMemo((): EnteFile[] => {
+        const suggestedIds = new Set(
+            foundGroups.flatMap(({ fileIds }) => fileIds),
+        );
+        return allFiles.filter((file) => suggestedIds.has(file.id));
+    }, [allFiles, foundGroups]);
+    const scopeCounts = useScopeCounts(suggestedFiles);
+    const groups = useMemo((): MissingTagGroup[] => {
+        const matchingFiles = filterFilesByTags(
+            suggestedFiles,
+            filter,
+            fileIdsByTag,
+            { favoriteFileIds, includeInEffectsPresenceByName, tagTypeByName },
+        );
+        return limitMissingTagGroups(
+            foundGroups,
+            new Set(matchingFiles.map((file) => file.id)),
+        );
+    }, [
+        favoriteFileIds,
+        fileIdsByTag,
+        filter,
+        foundGroups,
+        includeInEffectsPresenceByName,
+        suggestedFiles,
+        tagTypeByName,
+    ]);
 
     const handleCheckAgain = (): void => {
         setCheck({ status: "checking" });
@@ -202,7 +248,6 @@ export function ManageMissingTagsPanel(): JSX.Element {
         );
     }
 
-    const groups = check.status === "done" ? check.groups : [];
     const [emptyTitle, emptyDescription] =
         check.status === "no-tags" ?
             [
@@ -214,13 +259,25 @@ export function ManageMissingTagsPanel(): JSX.Element {
                     "Photos not scanned yet",
                     "Run Scan CLIP embeddings in Manage → Settings.",
                 ] :
-                [
-                    "No missing tags found",
-                    "Your tagged photos look complete for now.",
-                ];
+                foundGroups.length > 0 ?
+                    [
+                        "No missing tags here",
+                        "No photo in this filter seems to lack a tag.",
+                    ] :
+                    [
+                        "No missing tags found",
+                        "Your tagged photos look complete for now.",
+                    ];
 
     return (
         <div className="flex flex-col gap-3 px-4 py-3">
+            {foundGroups.length > 0 ? (
+                <ManageTagFilterToolbar
+                    filter={filter}
+                    actions={actions}
+                    counts={scopeCounts}
+                />
+            ) : null}
             <div className="flex items-center justify-between gap-3">
                 <p className="text-xs text-muted-foreground">
                     {groups.length > 0 ?

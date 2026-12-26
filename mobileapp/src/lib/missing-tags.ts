@@ -72,6 +72,18 @@ export const groupMissingTags = (
                 a.tag.localeCompare(b.tag),
         );
 
+/** Keep only the suggestions for {@link fileIds}; groups without any drop out. */
+export const limitMissingTagGroups = (
+    groups: readonly MissingTagGroup[],
+    fileIds: ReadonlySet<number>,
+): MissingTagGroup[] =>
+    groups
+        .map((group) => ({
+            tag: group.tag,
+            fileIds: group.fileIds.filter((fileId) => fileIds.has(fileId)),
+        }))
+        .filter((group) => group.fileIds.length > 0);
+
 /** Check every tagged photo for learnable tags it probably lacks. */
 export const findMissingTags = async (
     library: DetectorLibrary,
