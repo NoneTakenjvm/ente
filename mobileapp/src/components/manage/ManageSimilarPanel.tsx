@@ -33,8 +33,6 @@ import {
     CLIP_SCORE_SLIDER_MAX,
     CLIP_SCORE_SLIDER_MIN,
     clampClipScoreThreshold,
-    clipDistanceToScore,
-    embeddingCosineDistance,
     exemptPairKey,
     groupClipPairs,
     type ClipPairs,
@@ -170,6 +168,18 @@ export function ManageSimilarPanel({
         collections,
         userId,
     ]);
+
+    /** Each scanned pair's score, by {@link exemptPairKey}. */
+    const pairScores = useMemo(() => {
+        const scores = new Map<string, number>();
+        pairs?.scores.forEach((score, i) => {
+            scores.set(
+                exemptPairKey(pairs.leftIds[i]!, pairs.rightIds[i]!),
+                score,
+            );
+        });
+        return scores;
+    }, [pairs]);
 
     const handleFindSimilar = (): void => {
         scanRun.current += 1;
@@ -341,7 +351,7 @@ export function ManageSimilarPanel({
                     </div>
                     <Field>
                         <FieldLabel htmlFor="similarity-threshold">
-                            Max distance {(threshold / 100).toFixed(2)}
+                            Max distance {threshold}%
                         </FieldLabel>
                         <Slider
                             id="similarity-threshold"
@@ -391,7 +401,7 @@ export function ManageSimilarPanel({
                 void handleExemptPair(group);
             }}
             groupSubtitle={(group) =>
-                pairDistanceLabel(group.items, embeddingEntries)}
+                pairDistanceLabel(group.items, pairScores)}
         >
             {() => (
                 <>
@@ -427,7 +437,9 @@ export function ManageSimilarPanel({
                         CLIP {clipCount} / {eligibleCount} images · quality{" "}
                         {phashIndexedCount} / {eligibleCount}. Similar pairs
                         each photo with its closest CLIP match; Scan library
-                        scores quality so the best copy is kept.
+                        scores quality so the best copy is kept. A distance of
+                        100% is how far a photo usually is from its 20 closest
+                        photos.
                     </p>
                 </>
             )}
@@ -448,17 +460,14 @@ const scopeSummary = (scope: SimilarScope, pickedCount: number): string => {
     }
 };
 
-/** The pair's CLIP distance on the slider's scale, e.g. "Distance 0.04". */
+/** The pair's score on the slider's scale, e.g. "Distance 12%". */
 const pairDistanceLabel = (
     items: readonly DedupGroupItem[],
-    embeddings: ReadonlyMap<number, ArrayLike<number>>,
+    pairScores: ReadonlyMap<string, number>,
 ): string => {
     const [first, second] = items;
-    const score = clipDistanceToScore(
-        embeddingCosineDistance(
-            embeddings.get(first!.file.id),
-            embeddings.get(second!.file.id),
-        ),
+    const score = pairScores.get(
+        exemptPairKey(first!.file.id, second!.file.id),
     );
-    return `Distance ${(score / 100).toFixed(2)}`;
+    return `Distance ${score}%`;
 };
