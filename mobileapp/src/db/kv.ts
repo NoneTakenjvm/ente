@@ -6,7 +6,12 @@ import type {
     ViewSession,
     ViewSessionTombstone,
 } from "@/lib/view-sessions";
+import { unwrapBytes, wrapBytes } from "./blob-store";
 import { decryptCachePayload, encryptCachePayload } from "./crypto";
+import {
+    applyEmbeddingChunk,
+    encodeEmbeddingChunk,
+} from "./embedding-chunk-codec";
 import { getOrganizerDB, type KvKey } from "./index";
 
 export interface PersistedTagIndex {
@@ -75,7 +80,7 @@ export interface PersistedTrashCollectionKey {
 /**
  * Meta for chunked embedding storage (v2). Vectors live in the
  * {@code embeddingChunks} object store — each flush encrypts only the dirty
- * batch, not the whole library. Chunk rows are discovered via getAll (no
+ * batch, not the whole library. Chunk rows are discovered via getAllKeys (no
  * growing chunkIds list to re-encrypt every flush).
  */
 export interface PersistedEmbeddingMeta {
@@ -85,8 +90,8 @@ export interface PersistedEmbeddingMeta {
     nextChunkId: number;
 }
 
-/** fileId → vector, or null for a file removed since earlier chunks. */
-interface EmbeddingChunkPayload {
+/** JSON chunk written by older versions; `null` removes a file. */
+interface JsonEmbeddingChunkPayload {
     entries: Record<number, number[] | null>;
 }
 
@@ -94,6 +99,32 @@ interface PersistedViewSessions {
     sessions: ViewSession[];
     /** Deleted session ids retained for cloud LWW merge. */
     tombstones?: ViewSessionTombstone[];
+}
+
+/** One learned tag detector as stored; see `tag-detector-job.ts`. */
+export interface PersistedTagDetector {
+    weights: number[];
+    offset: number;
+    prevalence: number;
+    /** Learning photos there were in the library. */
+    libraryCount: number;
+    /** `packFileIds` of the photos that had the tag. */
+    taggedIds: string;
+    /** Whether the CLIP vector of the tag's name was known to it. */
+    hadNameVector: boolean;
+}
+
+/** Detectors by tag name; another `modelId` or `recipe` makes them stale. */
+export interface PersistedTagDetectors {
+    modelId: string;
+    recipe: number;
+    byTag: Record<string, PersistedTagDetector>;
+}
+
+/** CLIP text vectors by tag name. */
+interface PersistedTagNameVectors {
+    modelId: string;
+    byTag: Record<string, number[]>;
 }
 
 /** Decrypted value type of every `kv` record, by key. */
@@ -105,6 +136,10 @@ interface KvValues {
     qualityIndex: PersistedQualityIndex;
     /** Pair keys from `exemptPairKey` that Similar never flags. */
     similarExemptions: string[];
+    tagDetectors: PersistedTagDetectors;
+    tagNameVectors: PersistedTagNameVectors;
+    /** `missingTagKey`s the user said no to. */
+    missingTagDismissals: string[];
     embeddingIndex: PersistedEmbeddingMeta;
     tagOutbox: PersistedTagOutboxEntry[];
     favoriteOutbox: PersistedFavoriteOutboxEntry[];
@@ -120,7 +155,17 @@ interface KvValues {
     viewSessions: PersistedViewSessions;
 }
 
-type ChunkStore = "phashChunks" | "embeddingChunks";
+/** Embedding rows read and decrypted together, to bound memory use. */
+const EMBEDDING_LOAD_BATCH_SIZE = 8;
+
+/** Vectors per chunk when the embedding index is rewritten. */
+const EMBEDDING_REWRITE_CHUNK_SIZE = 1024;
+
+/**
+ * Ids left free before the rewritten chunks. A tab that still runs the old
+ * version may be about to write to the next one, and would drop a chunk there.
+ */
+const EMBEDDING_REWRITE_ID_GAP = 1000;
 
 /**
  * Load and decrypt a `kv` record; `undefined` when nothing is stored.
@@ -157,51 +202,6 @@ export const saveKv = async <K extends keyof KvValues & KvKey>(
 };
 
 /**
- * Encrypt `payload` and append it to a chunk store as row `record.chunkId`
- * (plus any extra plaintext fields on `record`). The caller updates its meta.
- */
-const appendChunk = async (
-    store: ChunkStore,
-    record: { chunkId: number; modelId?: string; dims?: number },
-    payload: unknown,
-    cacheKey: string,
-): Promise<void> => {
-    const encrypted = await encryptCachePayload(payload, cacheKey);
-    const db = await getOrganizerDB();
-    await db.put(store, {
-        ...record,
-        encryptedData: encrypted.encryptedData,
-        decryptionHeader: encrypted.decryptionHeader,
-    } as Parameters<typeof db.put<typeof store>>[1]);
-};
-
-/**
- * Decrypt the chunk rows accepted by `accept`, in chunk id order (IndexedDB
- * key order), so callers can apply later chunks over earlier ones.
- */
-const loadChunks = async <T>(
-    store: ChunkStore,
-    cacheKey: string,
-    accept: (record: { modelId?: string; dims?: number }) => boolean = () =>
-        true,
-): Promise<T[]> => {
-    const db = await getOrganizerDB();
-    const records = await db.getAll(store);
-    return Promise.all(
-        records
-            .filter(accept)
-            .map((record) =>
-                decryptCachePayload<T>(
-                    {
-                        encryptedData: record.encryptedData,
-                        decryptionHeader: record.decryptionHeader,
-                    },
-                    cacheKey,
-                )),
-    );
-};
-
-/**
  * Load the phash chunk meta. Older monolithic indexes (v3 and below) hold
  * point-sampled hashes that no longer compare against current ones, so they
  * read as absent and the caller rescans.
@@ -235,12 +235,9 @@ export const appendPhashChunk = async (
     const payload: PhashChunkPayload = {
         entries: Object.fromEntries(entries),
     };
-    await appendChunk(
-        "phashChunks",
-        { chunkId: meta.nextChunkId },
-        payload,
-        cacheKey,
-    );
+    const encrypted = await encryptCachePayload(payload, cacheKey);
+    const db = await getOrganizerDB();
+    await db.put("phashChunks", { chunkId: meta.nextChunkId, ...encrypted });
     const nextMeta: PersistedPhashMeta = {
         version: 4,
         nextChunkId: meta.nextChunkId + 1,
@@ -252,9 +249,18 @@ export const appendPhashChunk = async (
 export const loadAllPhashChunks = async (
     cacheKey: string,
 ): Promise<Map<number, PhashEntry>> => {
-    const payloads = await loadChunks<PhashChunkPayload>(
-        "phashChunks",
-        cacheKey,
+    const db = await getOrganizerDB();
+    // IndexedDB returns rows in chunk id order.
+    const records = await db.getAll("phashChunks");
+    const payloads = await Promise.all(
+        records.map((record) =>
+            decryptCachePayload<PhashChunkPayload>(
+                {
+                    encryptedData: record.encryptedData,
+                    decryptionHeader: record.decryptionHeader,
+                },
+                cacheKey,
+            )),
     );
     const entries = new Map<number, PhashEntry>();
     for (const payload of payloads) {
@@ -298,14 +304,14 @@ let embeddingAppends: Promise<void> = Promise.resolve();
 
 /**
  * Encrypt and append one embedding chunk; a `null` entry removes that file.
- * Accepts packed or plain vectors — disk payload is always number[].
+ * Accepts packed or plain vectors — disk payload is always raw floats.
  *
  * [Note: Serialized embedding chunk appends]
  *
- * CLIP scans, the mldata pull and edits all append chunks. Appends run one at
- * a time and take the chunk id from the stored meta, because a writer holding
- * its own copy of the meta reuses ids, and `put` on a reused id silently
- * replaces (drops) the earlier chunk.
+ * CLIP scans, the mldata pull and edits all append chunks, maybe from several
+ * tabs. `put` on a reused id silently replaces (drops) the earlier chunk, so
+ * {@link writeEmbeddingRows} picks the ids inside its transaction. Appends also
+ * run one at a time, so that a later one always wins.
  *
  * @throws when no embedding meta is stored (see `ensureEmbeddingMeta`).
  */
@@ -316,57 +322,215 @@ export const appendEmbeddingChunk = (
     if (entries.size === 0) {
         return Promise.resolve();
     }
-    const append = embeddingAppends.then(async () => {
+    return runAfterEmbeddingAppends(async () => {
         const meta = await loadEmbeddingMeta(cacheKey);
         if (!meta) {
             throw new Error("Embedding index meta missing");
         }
-        const jsonEntries: Record<number, number[] | null> = {};
-        for (const [fileId, vector] of entries) {
-            jsonEntries[fileId] = vector === null || Array.isArray(vector) ?
-                vector :
-                Array.from(vector);
-        }
-        const payload: EmbeddingChunkPayload = {
-            entries: jsonEntries,
-        };
-        await appendChunk(
-            "embeddingChunks",
-            { chunkId: meta.nextChunkId, modelId: meta.modelId, dims: meta.dims },
-            payload,
-            cacheKey,
-        );
-        await saveEmbeddingMeta(
-            { ...meta, nextChunkId: meta.nextChunkId + 1 },
-            cacheKey,
-        );
+        const row = await encryptEmbeddingRow(meta, entries, cacheKey);
+        await writeEmbeddingRows([row], [], meta, cacheKey);
     });
-    embeddingAppends = append.catch(() => undefined);
-    return append;
 };
 
 /**
  * Decrypt all chunks for the given model and merge into a packed map,
- * applying later chunks (and removals) over earlier ones.
+ * applying later chunks (and removals) over earlier ones. Converts JSON chunks
+ * left by older versions.
  */
-export const loadAllEmbeddingChunks = async (
+export const loadAllEmbeddingChunks = (
     meta: PersistedEmbeddingMeta,
     cacheKey: string,
-): Promise<Map<number, Float32Array>> => {
-    const payloads = await loadChunks<EmbeddingChunkPayload>(
-        "embeddingChunks",
-        cacheKey,
-        (record) => record.modelId === meta.modelId && record.dims === meta.dims,
-    );
-    const map = new Map<number, Float32Array>();
-    for (const payload of payloads) {
-        for (const [id, vector] of Object.entries(payload.entries)) {
-            if (vector === null) {
-                map.delete(Number(id));
-            } else if (Array.isArray(vector) && vector.length === meta.dims) {
-                map.set(Number(id), Float32Array.from(vector));
+): Promise<Map<number, Float32Array>> =>
+    runAfterEmbeddingAppends(async () => {
+        const { vectors, chunkIds, hasJsonRows } = await readEmbeddingRows(
+            meta,
+            cacheKey,
+        );
+        if (hasJsonRows) {
+            try {
+                await convertJsonEmbeddingChunks(
+                    meta,
+                    vectors,
+                    chunkIds,
+                    cacheKey,
+                );
+            } catch {
+                console.warn("[kv] embedding index conversion failed");
             }
         }
+        return vectors;
+    });
+
+/** Run `task` in the serial chain of embedding index writes. */
+const runAfterEmbeddingAppends = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = embeddingAppends.then(task);
+    embeddingAppends = result.then(
+        () => undefined,
+        () => undefined,
+    );
+    return result;
+};
+
+/** A row of the `embeddingChunks` store that has no id yet. */
+type EmbeddingRow = Awaited<ReturnType<typeof encryptEmbeddingRow>>;
+
+const encryptEmbeddingRow = async (
+    { modelId, dims }: PersistedEmbeddingMeta,
+    entries: ReadonlyMap<number, ArrayLike<number> | null>,
+    cacheKey: string,
+) => ({
+    modelId,
+    dims,
+    ...(await wrapBytes(encodeEmbeddingChunk(entries, dims), cacheKey)),
+});
+
+/**
+ * Store `rows` after all others and delete the rows `replacedIds`, or do
+ * neither when another tab replaced these already.
+ */
+const writeEmbeddingRows = async (
+    rows: readonly EmbeddingRow[],
+    replacedIds: readonly number[],
+    meta: PersistedEmbeddingMeta,
+    cacheKey: string,
+): Promise<void> => {
+    const db = await getOrganizerDB();
+    const transaction = db.transaction("embeddingChunks", "readwrite");
+    const { store } = transaction;
+    const storedIds = (await store.getAllKeys()) as number[];
+    if (!replacedIds.every((chunkId) => storedIds.includes(chunkId))) {
+        return;
     }
-    return map;
+    const firstId = Math.max((storedIds.at(-1) ?? -1) + 1, meta.nextChunkId);
+    await Promise.all([
+        ...rows.map((row, index) =>
+            store.put({ chunkId: firstId + index, ...row })),
+        ...replacedIds.map((chunkId) => store.delete(chunkId)),
+        transaction.done,
+    ]);
+    await saveEmbeddingMeta(
+        { ...meta, nextChunkId: firstId + rows.length },
+        cacheKey,
+    );
+};
+
+/**
+ * Merge the rows of `meta`'s model, a few at a time. Also returns their ids and
+ * whether any of them is still JSON.
+ */
+const readEmbeddingRows = async (
+    meta: PersistedEmbeddingMeta,
+    cacheKey: string,
+): Promise<{
+    vectors: Map<number, Float32Array>;
+    chunkIds: number[];
+    hasJsonRows: boolean;
+}> => {
+    const db = await getOrganizerDB();
+    const keys = await db.getAllKeys("embeddingChunks");
+    const vectors = new Map<number, Float32Array>();
+    const chunkIds: number[] = [];
+    let hasJsonRows = false;
+    for (let start = 0; start < keys.length; start += EMBEDDING_LOAD_BATCH_SIZE) {
+        const rows = await Promise.all(
+            keys
+                .slice(start, start + EMBEDDING_LOAD_BATCH_SIZE)
+                .map((key) => db.get("embeddingChunks", key)),
+        );
+        // Another tab rewrote the index since the keys were read: start over.
+        if (!rows.every((row) => row !== undefined)) {
+            return readEmbeddingRows(meta, cacheKey);
+        }
+        const accepted = rows.filter(
+            (row) => row.modelId === meta.modelId && row.dims === meta.dims,
+        );
+        const appliers = await Promise.all(
+            accepted.map((row) => decryptEmbeddingRow(row, cacheKey)),
+        );
+        for (const apply of appliers) {
+            apply(vectors);
+        }
+        for (const row of accepted) {
+            chunkIds.push(row.chunkId);
+            hasJsonRows ||= typeof row.encryptedData === "string";
+        }
+    }
+    return { vectors, chunkIds, hasJsonRows };
+};
+
+/** Decrypt a row into a function that applies it over earlier chunks. */
+const decryptEmbeddingRow = async (
+    {
+        encryptedData,
+        decryptionHeader,
+        dims,
+    }: {
+        encryptedData: ArrayBuffer | string;
+        decryptionHeader: string;
+        dims: number;
+    },
+    cacheKey: string,
+): Promise<(vectors: Map<number, Float32Array>) => void> => {
+    if (typeof encryptedData !== "string") {
+        const bytes = await unwrapBytes(
+            { encryptedData, decryptionHeader },
+            cacheKey,
+        );
+        return (vectors) => applyEmbeddingChunk(bytes, dims, vectors);
+    }
+    const { entries } =
+        await decryptCachePayload<JsonEmbeddingChunkPayload>(
+            { encryptedData, decryptionHeader },
+            cacheKey,
+        );
+    return (vectors) => {
+        for (const [id, vector] of Object.entries(entries)) {
+            if (vector === null) {
+                vectors.delete(Number(id));
+            } else if (Array.isArray(vector) && vector.length === dims) {
+                vectors.set(Number(id), Float32Array.from(vector));
+            }
+        }
+    };
+};
+
+/**
+ * Replace the rows `oldChunkIds` with binary chunks holding `vectors`.
+ *
+ * [Note: One-time JSON embedding chunk conversion]
+ *
+ * Older versions stored chunks as encrypted JSON, which is too slow and too
+ * memory hungry to load on a phone. The first load rewrites them as raw floats,
+ * so no photo has to be scanned again. The puts and deletes share one
+ * transaction: on failure every old row stays and the next load retries.
+ *
+ * This function, and the JSON branch of the loader, can be deleted once every
+ * device has opened the new version.
+ */
+const convertJsonEmbeddingChunks = async (
+    model: PersistedEmbeddingMeta,
+    vectors: ReadonlyMap<number, Float32Array>,
+    oldChunkIds: readonly number[],
+    cacheKey: string,
+): Promise<void> => {
+    const meta = await loadEmbeddingMeta(cacheKey);
+    if (meta?.modelId !== model.modelId || meta.dims !== model.dims) {
+        return;
+    }
+    const entries = [...vectors];
+    const rows: EmbeddingRow[] = [];
+    for (
+        let start = 0;
+        start < entries.length;
+        start += EMBEDDING_REWRITE_CHUNK_SIZE
+    ) {
+        const chunk = entries.slice(start, start + EMBEDDING_REWRITE_CHUNK_SIZE);
+        rows.push(await encryptEmbeddingRow(meta, new Map(chunk), cacheKey));
+    }
+    await writeEmbeddingRows(
+        rows,
+        oldChunkIds,
+        { ...meta, nextChunkId: meta.nextChunkId + EMBEDDING_REWRITE_ID_GAP },
+        cacheKey,
+    );
 };

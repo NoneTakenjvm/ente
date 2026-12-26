@@ -8,6 +8,9 @@ export type KvKey =
     "phashIndex" |
     "qualityIndex" |
     "similarExemptions" |
+    "tagDetectors" |
+    "tagNameVectors" |
+    "missingTagDismissals" |
     "embeddingIndex" |
     "tagOutbox" |
     "favoriteOutbox" |
@@ -71,7 +74,11 @@ interface EmbeddingChunkRecord {
     chunkId: number;
     modelId: string;
     dims: number;
-    encryptedData: string;
+    /**
+     * Encrypted binary chunk. Rows written by older versions hold base64 JSON
+     * (a string) until the first load converts them.
+     */
+    encryptedData: ArrayBuffer | string;
     decryptionHeader: string;
 }
 
