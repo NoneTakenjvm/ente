@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     advanceMediaJob,
+    changedMediaJobFileIds,
     createMediaJob,
     editMediaJob,
     mergeMediaJobRecords,
@@ -70,6 +71,9 @@ describe("working through a job", () => {
         const tagged = new Map([["beach", new Set([1])]]);
         expect(job.batchFileIds).toEqual([1, 2]);
         expect(remainingIds(job, [1, 2, 3], tagged)).toEqual([3]);
+        expect([
+            ...changedMediaJobFileIds(job, [1, 2].map(bareFile), tagged, {}),
+        ]).toEqual([1]);
     });
 
     it("follows files replaced by an edit", () => {

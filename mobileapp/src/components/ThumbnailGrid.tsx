@@ -6,6 +6,7 @@ import {
     useRef,
     useState,
     type JSX,
+    type ReactNode,
     type RefObject,
     type UIEvent,
 } from "react";
@@ -108,6 +109,13 @@ interface ThumbnailGridProps {
     forceGridTiles?: boolean;
     /** Scroll to files named by `gridFocusRequest` (main gallery and albums only). */
     followFocusRequests?: boolean;
+    /** Files to outline as edited. */
+    changedIds?: ReadonlySet<number>;
+    /**
+     * Scrolls with the grid, below the last row; {@link FOOTER_HEIGHT_PX} tall.
+     * When set, the grid uses the masonry layout.
+     */
+    footer?: ReactNode;
 }
 
 /** Per-cell behaviour and chrome shared by the row grid and the masonry grid. */
@@ -117,6 +125,7 @@ interface CellChrome {
     showFileSize?: boolean;
     previewRotationById?: Record<number, 90 | 180 | 270>;
     captionById?: ReadonlyMap<number, string>;
+    changedIds?: ReadonlySet<number>;
 }
 
 interface RowData {
@@ -133,6 +142,7 @@ const cellChromeProps = (
         showFileSize,
         previewRotationById,
         captionById,
+        changedIds,
     }: CellChrome,
 ) => ({
     onOpen: onOpenFile,
@@ -146,6 +156,7 @@ const cellChromeProps = (
     observeStoreSelection: selection?.observeStoreSelection,
     cropMode: selection?.cropMode,
     caption: captionById?.get(file.id),
+    changed: changedIds?.has(file.id),
 });
 
 const GridRow = memo(function GridRow({
@@ -280,9 +291,12 @@ interface SizedMasonryGridProps {
     squareTiles: boolean;
     /** File to bring into view, while a focus request is pending. */
     focusFileId: number | undefined;
+    footer?: ReactNode;
 }
 
 const MASONRY_OVERSCAN_PX = 480;
+
+const FOOTER_HEIGHT_PX = 72;
 
 /** How long `files` must stay unchanged before a focus request is settled. */
 const FOCUS_SETTLE_MS = 800;
@@ -303,6 +317,7 @@ function SizedMasonryGrid({
     onSetAllCollapsed,
     squareTiles,
     focusFileId,
+    footer,
 }: SizedMasonryGridProps): JSX.Element {
     const [scrollTop, setScrollTop] = useState<number>(0);
     /** Header label to scroll to once the layout it belongs to has rendered. */
@@ -481,9 +496,23 @@ function SizedMasonryGrid({
                 <div
                     className="relative w-full"
                     style={{
-                        height: placedLayout.totalHeight + footerInsetPx,
+                        height:
+                            placedLayout.totalHeight +
+                            (footer ? FOOTER_HEIGHT_PX : 0) +
+                            footerInsetPx,
                     }}
                 >
+                    {footer ? (
+                        <div
+                            className="absolute inset-x-0 flex items-center justify-center px-4"
+                            style={{
+                                top: placedLayout.totalHeight,
+                                height: FOOTER_HEIGHT_PX,
+                            }}
+                        >
+                            {footer}
+                        </div>
+                    ) : null}
                     {visibleItems.map((item) => {
                         const file = files[item.index] ?? item.file;
                         return (
@@ -616,6 +645,8 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
     captionById,
     forceGridTiles = false,
     followFocusRequests = false,
+    changedIds,
+    footer,
 }: ThumbnailGridProps): JSX.Element {
     const galleryColumns = useSettingsStore((s) => s.galleryColumns);
     const savedThumbnailMode = useSettingsStore((s) => s.galleryThumbnailMode);
@@ -625,8 +656,8 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
         forceGridTiles ? "grid" : savedThumbnailMode;
     const fitTiles = thumbnailMode === "fit";
     const hasSections = (sections?.length ?? 0) > 0;
-    // Date sections need headers, so they always go through the masonry renderer.
-    const useMasonry = fitTiles || hasSections;
+    // Date headers and the footer are only drawn by the masonry renderer.
+    const useMasonry = fitTiles || hasSections || footer !== undefined;
     const listRef = useRef<FixedSizeList<RowData>>(null);
     const scrollControllerRef = useRef<MarqueeScrollController | null>(null);
     const masonryLayoutRef = useRef<MasonryLayout | null>(null);
@@ -661,8 +692,16 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
             showFileSize,
             previewRotationById,
             captionById,
+            changedIds,
         }),
-        [captionById, onOpenFile, previewRotationById, selection, showFileSize],
+        [
+            captionById,
+            changedIds,
+            onOpenFile,
+            previewRotationById,
+            selection,
+            showFileSize,
+        ],
     );
 
     const viewOrderKey = useMemo(() => {
@@ -850,6 +889,7 @@ export const ThumbnailGrid = memo(function ThumbnailGrid({
                             onSetAllCollapsed={setAllSectionsCollapsed}
                             squareTiles={!fitTiles}
                             focusFileId={focusFileId}
+                            footer={footer}
                         />
                     ) : (
                         <SizedGrid

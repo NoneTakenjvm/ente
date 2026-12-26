@@ -5,6 +5,7 @@ import {
     useMemo,
     useState,
     type JSX,
+    type ReactNode,
 } from "react";
 import { CropToolFooter } from "@/components/CropToolFooter";
 import { PageLoader } from "@/components/PageLoader";
@@ -35,6 +36,10 @@ interface FilteredMediaViewProps {
     albumCoverFileId?: number;
     onSetAlbumCover?: (fileId: number) => void;
     sections?: readonly GridSection[];
+    /** Files to outline as edited. */
+    changedIds?: ReadonlySet<number>;
+    /** Scrolls with the grid, below the last row. */
+    footer?: ReactNode;
 }
 
 /**
@@ -49,6 +54,8 @@ export function FilteredMediaView({
     albumCoverFileId,
     onSetAlbumCover,
     sections,
+    changedIds,
+    footer,
 }: FilteredMediaViewProps): JSX.Element {
     const [viewer, setViewer] = useState<
         { fileId: number; files: EnteFile[] } | undefined
@@ -110,6 +117,8 @@ export function FilteredMediaView({
                 onOpenFile={toolActive ? undefined : handleOpenFile}
                 selection={gridSelection}
                 sections={sections}
+                changedIds={changedIds}
+                footer={footer}
                 followFocusRequests
                 footerInsetPx={footerInsetPx}
                 previewRotationById={

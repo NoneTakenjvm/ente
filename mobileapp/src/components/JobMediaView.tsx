@@ -13,7 +13,10 @@ import {
 } from "@/components/ui/empty";
 import { useLibraryBootstrap } from "@/hooks/use-library-bootstrap";
 import { useLibraryFiles } from "@/hooks/use-library-files";
-import { useRemainingJobFiles } from "@/hooks/use-media-jobs";
+import {
+    useChangedJobFileIds,
+    useRemainingJobFiles,
+} from "@/hooks/use-media-jobs";
 import { plural } from "@/lib/format";
 import type { MediaJob } from "@/lib/media-jobs";
 import { confirmDiscardToolDrafts } from "@/lib/selection";
@@ -33,7 +36,8 @@ const exitBatchTools = (): void => {
 
 /**
  * Gallery body while a job is open: the current batch with the gallery tools,
- * and a button that finishes the batch and brings up the next one.
+ * edited files marked, and buttons above and below it that finish the batch and
+ * bring up the next one.
  */
 export function JobMediaView({ job }: { job: MediaJob }): JSX.Element {
     const initialLoadDone = useLibraryBootstrap();
@@ -57,6 +61,8 @@ export function JobMediaView({ job }: { job: MediaJob }): JSX.Element {
             .map((id) => byId.get(id))
             .filter((file) => file !== undefined);
     }, [batchFileIds, libraryFiles]);
+
+    const changedIds = useChangedJobFileIds(job, batchFiles);
 
     const jobs = useMemo(() => [job], [job]);
     const remaining = useRemainingJobFiles(jobs, libraryFiles).get(job.id) ?? [];
@@ -103,9 +109,13 @@ export function JobMediaView({ job }: { job: MediaJob }): JSX.Element {
                 <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{job.name}</p>
                     <p className="truncate text-xs text-muted-foreground">
-                        {batchOpen ?
-                            `${batchFiles.length} in batch · ${remainingLabel}` :
-                            remainingLabel}
+                        {[
+                            batchOpen && `${batchFiles.length} in batch`,
+                            changedIds.size > 0 && `${changedIds.size} changed`,
+                            remainingLabel,
+                        ]
+                            .filter(Boolean)
+                            .join(" · ")}
                     </p>
                 </div>
                 {batchOpen ? (
@@ -153,6 +163,18 @@ export function JobMediaView({ job }: { job: MediaJob }): JSX.Element {
                 <FilteredMediaView
                     files={batchFiles}
                     loading={!initialLoadDone}
+                    changedIds={changedIds}
+                    footer={
+                        <Button
+                            type="button"
+                            // As above: wait for the first sync.
+                            disabled={!initialLoadDone}
+                            onClick={handleNextBatch}
+                        >
+                            {remaining.length > 0 ? "Next batch" : "Finish"}
+                            <ChevronRight />
+                        </Button>
+                    }
                 />
             ) : !initialLoadDone ? (
                 <PageLoader message="Loading your library…" />

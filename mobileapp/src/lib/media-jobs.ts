@@ -17,7 +17,8 @@ import {
  *
  * [Note: media job progress] The current batch is stored as ids, not
  * recomputed from the filter, because tagging a photo can make it stop
- * matching (an "untagged" job would empty itself). Ids move to
+ * matching (an "untagged" job would empty itself); those files stay and are
+ * marked instead, see {@link changedMediaJobFileIds}. Ids move to
  * {@link doneFileIds} when the user leaves the batch, so an unfinished batch
  * is still there on the next visit, and everything matching the filter that is
  * in neither list is what remains, new uploads included.
@@ -154,4 +155,29 @@ export const remainingMediaJobFiles = (
         fileIdsByTag,
         options,
     ).filter((file) => !seen.has(file.id));
+};
+
+/**
+ * Ids among `batchFiles` that no longer match the job's filter, i.e. were
+ * changed since the batch was drawn.
+ */
+export const changedMediaJobFileIds = (
+    job: MediaJob,
+    batchFiles: EnteFile[],
+    fileIdsByTag: Parameters<typeof filterFilesByTags>[2],
+    options: TagFilterOptions,
+): Set<number> => {
+    const matching = new Set(
+        filterFilesByTags(
+            batchFiles,
+            hydrateTagFilter(job.query),
+            fileIdsByTag,
+            options,
+        ).map((file) => file.id),
+    );
+    return new Set(
+        batchFiles
+            .map((file) => file.id)
+            .filter((id) => !matching.has(id)),
+    );
 };

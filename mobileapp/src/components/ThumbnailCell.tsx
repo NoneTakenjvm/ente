@@ -13,7 +13,7 @@ import { useThumbnailEntry } from "@/hooks/use-thumbnail-entry";
 import { fileByteSize } from "@/lib/compress";
 import { previewTransformForRotation } from "@/lib/rotate-draft";
 import type { RotationDegrees } from "@/lib/rotate";
-import { Check, CircleCheck, Play } from "lucide-react";
+import { Check, CircleCheck, Pencil, Play } from "lucide-react";
 import { FileType } from "ente-media/file-type";
 import type { EnteFile } from "ente-media/file";
 import { selectedIdSet, useSelectionStore } from "@/stores/selection-store";
@@ -48,6 +48,8 @@ interface ThumbnailCellProps {
     cropMode?: boolean;
     /** Short stat chip drawn at the bottom-left (e.g. focus time). */
     caption?: string;
+    /** Outline the tile and badge it as edited. */
+    changed?: boolean;
 }
 
 /** Skip re-render when the same file is shown with the same chrome. */
@@ -73,6 +75,7 @@ const thumbnailCellPropsAreEqual = (
     prev.observeStoreSelection === next.observeStoreSelection &&
     prev.cropMode === next.cropMode &&
     prev.caption === next.caption &&
+    prev.changed === next.changed &&
     (Boolean(prev.observeStoreSelection) || prev.isSelected === next.isSelected);
 
 export const ThumbnailCell = memo(function ThumbnailCell({
@@ -92,6 +95,7 @@ export const ThumbnailCell = memo(function ThumbnailCell({
     observeStoreSelection = false,
     cropMode = false,
     caption,
+    changed = false,
 }: ThumbnailCellProps): JSX.Element {
     const cellWidth = width ?? size ?? 0;
     const cellHeight = height ?? size ?? 0;
@@ -284,6 +288,21 @@ export const ThumbnailCell = memo(function ThumbnailCell({
                 >
                     {caption}
                 </span>
+            ) : null}
+            {changed ? (
+                <>
+                    <span
+                        className="pointer-events-none absolute inset-0 z-[2] rounded-md border-3 border-amber-400"
+                        aria-hidden
+                    />
+                    <span
+                        role="img"
+                        aria-label="Changed"
+                        className="pointer-events-none absolute top-1.5 left-1.5 z-10 flex size-5 items-center justify-center rounded-full bg-amber-400 text-black"
+                    >
+                        <Pencil className="size-3" strokeWidth={2.5} />
+                    </span>
+                </>
             ) : null}
             {tapSelects && showSelected ? <SelectedTileOverlay /> : null}
         </TileFrame>
