@@ -6,6 +6,8 @@ import { mergeCloudViewSessions } from "@/lib/view-sessions";
 import { wait } from "ente-utils/promise";
 import { registerFlush, registerReset } from "@/lib/session-lifecycle";
 
+/** Whether the stores hold the saved config, so that it is safe to save them. */
+let configLoaded = false;
 let pendingPatch: Partial<OrganizerAppConfig> = {};
 let flushing = false;
 let flushChain: Promise<void> = Promise.resolve();
@@ -38,18 +40,37 @@ const mergePending = (
     return merged;
 };
 
+/** Call once the saved config is in the stores. */
+export const markOrganizerConfigLoaded = (): void => {
+    configLoaded = true;
+};
+
 /**
  * Queue a partial app-config write. Rapid edits coalesce into one remote PUT.
+ *
+ * Only `viewSessions` and `mediaJobs` are merged with what is saved; any other
+ * value replaces it. Those are ignored until the saved config is loaded: they
+ * would be the defaults plus one change, and wipe the rest.
  */
 export const enqueueOrganizerConfigPatch = (
     patch: Partial<OrganizerAppConfig>,
 ): void => {
+    const isMerged =
+        patch.viewSessions !== undefined || patch.mediaJobs !== undefined;
+    if (!configLoaded && !isMerged) {
+        return;
+    }
     pendingPatch = mergePending(pendingPatch, patch);
     if (!isOrganizerConfigBootstrapped()) {
         return;
     }
     void flushOrganizerConfigQueue();
 };
+
+/** `config` with the changes still waiting to be saved, e.g. after a failed write. */
+export const withPendingOrganizerConfigPatch = (
+    config: OrganizerAppConfig,
+): OrganizerAppConfig => ({ ...config, ...mergePending(config, pendingPatch) });
 
 /** True when a cloud config patch is queued or a flush is in flight. */
 export const hasPendingOrganizerConfigPatch = (): boolean =>
@@ -107,6 +128,7 @@ const flushOrganizerConfigQueue = (): Promise<void> => {
 };
 
 const resetOrganizerConfigSaveQueue = (): void => {
+    configLoaded = false;
     pendingPatch = {};
     flushing = false;
 };

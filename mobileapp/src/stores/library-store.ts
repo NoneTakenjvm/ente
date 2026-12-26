@@ -92,7 +92,11 @@ import {
     type OrganizerAppConfig,
 } from "@/lib/organizer-config";
 import { getOrganizerConfigCollection } from "@/core/organizer-config";
-import { flushOrganizerConfigQueueIfReady } from "@/lib/organizer-config-save-queue";
+import {
+    flushOrganizerConfigQueueIfReady,
+    markOrganizerConfigLoaded,
+    withPendingOrganizerConfigPatch,
+} from "@/lib/organizer-config-save-queue";
 import { registerShuffleFileSubstitution } from "@/lib/shuffle-file-substitutions";
 import type { UploadCryptoWorker } from "@/core/upload/upload-crypto-pool";
 import {
@@ -558,6 +562,7 @@ const applyOrganizerConfig = (config: OrganizerAppConfig): void => {
     useAlbumStore.getState().hydrateFromOrganizerConfig(config.queryAlbums);
     useMediaJobStore.getState().hydrateFromOrganizerConfig(config.mediaJobs);
     useSettingsStore.getState().hydrateFromOrganizerConfig(config);
+    markOrganizerConfigLoaded();
 };
 
 /** Window over which finished uploads are folded into one library commit. */
@@ -1010,16 +1015,19 @@ const createLibraryStore: StateCreator<LibraryState> = (set, get) => ({
                     ];
                     await saveKv("collections", collections);
                 }
-                applyOrganizerConfig(organizerBootstrap.config);
+                // Waiting changes are saved first. The stores would lose them to
+                // the pulled config, and the next save would then drop them.
                 await flushOrganizerConfigQueueIfReady();
-                // Re-read config after flush so hydrate merges against the
-                // post-write in-memory collection when a local push landed.
-                const remoteOrganizer = getOrganizerConfigCollection();
-                const cloudViewSessions = remoteOrganizer ?
-                    organizerAppConfigFromCollection(remoteOrganizer)
-                        .viewSessions :
-                    organizerBootstrap.config.viewSessions;
-                useViewSessionsStore.getState().hydrateFromCloud(cloudViewSessions);
+                const organizerConfig = withPendingOrganizerConfigPatch(
+                    organizerAppConfigFromCollection(
+                        getOrganizerConfigCollection() ??
+                            organizerBootstrap.collection,
+                    ),
+                );
+                applyOrganizerConfig(organizerConfig);
+                useViewSessionsStore
+                    .getState()
+                    .hydrateFromCloud(organizerConfig.viewSessions);
 
                 const filesBeforePull = allFiles;
                 const filesPull = await pullFiles({

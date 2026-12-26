@@ -19,11 +19,14 @@ const mocks = vi.hoisted(() => ({
         syncTrash: vi.fn(),
     },
     pullFiles: vi.fn(),
+    configCollection: undefined as unknown,
+    flushConfig: vi.fn(async () => undefined),
+    markConfigLoaded: vi.fn(),
 }));
 
 vi.mock("@/core", () => ({ getEnteCore: () => mocks.core }));
 vi.mock("@/core/organizer-config", () => ({
-    getOrganizerConfigCollection: () => undefined,
+    getOrganizerConfigCollection: () => mocks.configCollection,
 }));
 vi.mock("@/db", () => ({ bindOrganizerDB: vi.fn() }));
 vi.mock("@/db/cursors", () => ({ clearAllSyncCursors: vi.fn() }));
@@ -50,7 +53,9 @@ vi.mock("@/lib/sync/pull-collections", () => ({
 vi.mock("@/lib/sync/pull-files", () => ({ pullFiles: mocks.pullFiles }));
 vi.mock("@/lib/organizer-config-save-queue", () => ({
     enqueueOrganizerConfigPatch: vi.fn(),
-    flushOrganizerConfigQueueIfReady: vi.fn(async () => undefined),
+    flushOrganizerConfigQueueIfReady: mocks.flushConfig,
+    markOrganizerConfigLoaded: mocks.markConfigLoaded,
+    withPendingOrganizerConfigPatch: (config: unknown) => config,
 }));
 vi.mock("@/lib/outbox-runner", () => ({
     drainTagOutbox: vi.fn(async () => undefined),
@@ -139,6 +144,7 @@ import {
 } from "@/lib/visibility-outbox";
 import { useLibraryStore } from "../library-store";
 import { useSelectionStore } from "../selection-store";
+import { useTagSpeedStore } from "../tag-speed-store";
 import { useTagStore } from "../tag-store";
 
 const SOURCE = 2;
@@ -232,6 +238,12 @@ const startCrop = async (options?: {
     };
 };
 
+/** The collection that holds the saved config, with these pinned tags. */
+const configCollection = (pinnedTags: string[]): object => ({
+    id: 10,
+    magicMetadata: { data: { _organizer_app_v1: { pinnedTags } } },
+});
+
 beforeEach(async () => {
     vi.clearAllMocks();
     mocks.trash.items = [];
@@ -242,13 +254,8 @@ beforeEach(async () => {
     );
     mocks.core.moveFilesToTrash.mockReset();
     mocks.core.uploadCroppedImage.mockReset();
-    mocks.core.bootstrapOrganizerConfig.mockResolvedValue({
-        created: false,
-        config: {
-            tagTypes: { types: [], tagTypeByName: {} },
-            registeredTags: [],
-        },
-    });
+    mocks.configCollection = configCollection([]);
+    mocks.core.bootstrapOrganizerConfig.mockResolvedValue({ created: false });
     mocks.pullFiles.mockReset();
     library().reset();
     useTagStore.getState().reset();
@@ -442,6 +449,17 @@ describe("local changes while a sync pulls", () => {
 
         expect([...ids()].sort((a, b) => a - b)).toEqual([1, 3, UPLOADED]);
         expect(tagsOf(UPLOADED)).toContain("late");
+    });
+
+    it("keeps a setting that was still waiting to be saved", async () => {
+        mocks.flushConfig.mockImplementationOnce(async () => {
+            mocks.configCollection = configCollection(["new"]);
+        });
+        const sync = await startSync();
+        await sync.finish(sync.snapshot);
+
+        expect(useTagSpeedStore.getState().pinnedTags).toEqual(["new"]);
+        expect(mocks.markConfigLoaded).toHaveBeenCalled();
     });
 
     it("keeps an archive write accepted during the pull", async () => {

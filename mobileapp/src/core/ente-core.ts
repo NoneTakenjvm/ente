@@ -34,7 +34,6 @@ import type { ItemVisibility } from "ente-media/file-metadata";
 import {
     bootstrapOrganizerConfig,
     patchOrganizerConfig,
-    refreshOrganizerConfigCollection,
     resetOrganizerConfigState,
     type BootstrapOrganizerConfigResult,
 } from "./organizer-config";
@@ -471,13 +470,11 @@ export class EnteCore {
     bootstrapOrganizerConfig(
         collections: Collection[],
     ): Promise<BootstrapOrganizerConfigResult> {
-        const userId = this.getUserID();
-        refreshOrganizerConfigCollection(collections, userId);
         return bootstrapOrganizerConfig(
             this.http,
             this.session,
             collections,
-            userId,
+            this.getUserID(),
         );
     }
 

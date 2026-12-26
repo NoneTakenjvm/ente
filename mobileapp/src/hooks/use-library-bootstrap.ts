@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useLibraryStore } from "@/stores/library-store";
-import { isSessionAuthenticated } from "@/stores/session-store";
+import {
+    ensureSessionRestored,
+    isSessionAuthenticated,
+} from "@/stores/session-store";
 import { hydrateDerivedReplaceOutbox } from "@/lib/derived-replace-outbox";
 import { libraryOutboxContext } from "@/lib/library-outbox-context";
 import { startOutboxRunner } from "@/lib/outbox-runner";
@@ -47,10 +50,6 @@ export const useLibraryBootstrap = (
     const [initialLoadDone, setInitialLoadDone] = useState(false);
 
     useEffect(() => {
-        if (!isSessionAuthenticated()) {
-            return () => {};
-        }
-
         let cancelled = false;
 
         const bootstrap = async (): Promise<void> => {
@@ -64,6 +63,11 @@ export const useLibraryBootstrap = (
         };
 
         const load = async () => {
+            // After a page reload this runs before the session is back.
+            await ensureSessionRestored();
+            if (cancelled || !isSessionAuthenticated()) {
+                return;
+            }
             try {
                 if (sessionBootstrap) {
                     await sessionBootstrap;

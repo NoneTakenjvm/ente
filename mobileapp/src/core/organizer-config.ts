@@ -23,7 +23,6 @@ import {
 } from "@/lib/organizer-config";
 
 export interface BootstrapOrganizerConfigResult {
-    config: OrganizerAppConfig;
     collection: Collection;
     created: boolean;
 }
@@ -63,7 +62,8 @@ const createOrganizerConfigCollection = async (
     );
 
 /**
- * Locate or create the hidden organizer config collection and return its config.
+ * Locate or create the hidden organizer config collection, for
+ * {@link getOrganizerConfigCollection} and {@link patchOrganizerConfig}.
  */
 export const bootstrapOrganizerConfig = async (
     http: HttpClient,
@@ -79,13 +79,16 @@ export const bootstrapOrganizerConfig = async (
         created = true;
     }
 
-    organizerCollection = collection;
+    // A change saved while the collections were pulled is not in them yet.
+    const isOutdated =
+        collection.id === organizerCollection?.id &&
+        (collection.magicMetadata?.version ?? 0) <
+            (organizerCollection.magicMetadata?.version ?? 0);
+    if (!isOutdated) {
+        organizerCollection = collection;
+    }
 
-    return {
-        config: organizerAppConfigFromCollection(collection),
-        collection,
-        created,
-    };
+    return { collection, created };
 };
 
 /**
@@ -156,16 +159,3 @@ export const getOrganizerConfigCollection = (): Collection | undefined =>
 /** True after bootstrap/create has set the in-memory organizer collection. */
 export const isOrganizerConfigBootstrapped = (): boolean =>
     organizerCollection !== undefined;
-
-/**
- * Replace the in-memory organizer collection after a collections sync.
- */
-export const refreshOrganizerConfigCollection = (
-    collections: Collection[],
-    userId: number,
-): void => {
-    const match = findOrganizerConfigCollection(collections, userId);
-    if (match) {
-        organizerCollection = match;
-    }
-};
