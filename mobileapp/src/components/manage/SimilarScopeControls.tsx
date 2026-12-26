@@ -182,7 +182,7 @@ function PhotoPickerSheet({
         (s) => s.typeConfig.includeInEffectsPresenceByName,
     );
     const tagTypeByName = useTagStore((s) => s.typeConfig.tagTypeByName);
-    const { filter, actions, setFilter } = useTagFilterDraft();
+    const { filter, actions } = useTagFilterDraft();
     const scopeCounts = useScopeCounts(candidates);
 
     const shownFiles = useMemo(
@@ -274,7 +274,6 @@ function PhotoPickerSheet({
                     <ManageTagFilterToolbar
                         filter={filter}
                         actions={actions}
-                        setFilter={setFilter}
                         counts={scopeCounts}
                     />
                     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">

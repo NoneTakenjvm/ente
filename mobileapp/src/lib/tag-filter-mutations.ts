@@ -1,6 +1,6 @@
 import { isTagIncludedInEffectsPresence } from "@/lib/tag-types";
 import {
-    emptyTagFilter,
+    createEmptyTagFilterRoot,
     isTagFilterClause,
     isTagFilterGroup,
     isTagFilterKit,
@@ -756,7 +756,8 @@ export interface TagFilterActions {
     wrapInGroup: (nodeIds: string[], op: TagFilterJoin) => void;
     ungroup: (groupId: string) => void;
     removeNode: (nodeId: string) => void;
-    clearFilters: () => void;
+    /** Drop every tag, kit and type; the scopes stay. */
+    clearTags: () => void;
 }
 
 /**
@@ -832,5 +833,6 @@ export const tagFilterActions = (
         apply((filter) => ungroupTagFilterNode(filter, groupId)),
     removeNode: (nodeId) =>
         apply((filter) => removeTagFilterNode(filter, nodeId)),
-    clearFilters: () => apply(emptyTagFilter),
+    clearTags: () =>
+        apply((filter) => ({ ...filter, root: createEmptyTagFilterRoot() })),
 });

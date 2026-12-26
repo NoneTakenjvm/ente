@@ -91,7 +91,7 @@ export function ManageCompressPanel({
     );
     const tagTypeByName = useTagStore((s) => s.typeConfig.tagTypeByName);
 
-    const { filter, actions, setFilter } = useTagFilterDraft();
+    const { filter, actions } = useTagFilterDraft();
 
     const job = useJob<CompressProgress>();
     const [jobError, setJobError] = useState<string | undefined>();
@@ -378,7 +378,6 @@ export function ManageCompressPanel({
                 <ManageTagFilterToolbar
                     filter={filter}
                     actions={actions}
-                    setFilter={setFilter}
                     counts={scopeCounts}
                     disabled={jobRunning}
                 />

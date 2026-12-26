@@ -1,4 +1,5 @@
 import type { JSX } from "react";
+import { ClearFilterTagsButton } from "@/components/ClearFilterTagsButton";
 import { ScopeFilterMenu } from "@/components/ScopeFilterMenu";
 import { TagClausePicker } from "@/components/TagClausePicker";
 import { TagQueryEditor } from "@/components/TagQueryEditor";
@@ -15,7 +16,6 @@ import { plural } from "@/lib/format";
 import {
     countTagFilterClauses,
     describeTagFilter,
-    emptyTagFilter,
     GROUPED_TAG_FILTER_DROPDOWN_HINT,
     isFlatTagFilterRoot,
     isTagFilterActive,
@@ -27,7 +27,6 @@ import { ListFilter } from "lucide-react";
 interface ManageTagFilterToolbarProps {
     filter: TagFilterSelection;
     actions: TagFilterActions;
-    setFilter: (filter: TagFilterSelection) => void;
     counts: ScopeCounts;
     disabled?: boolean;
 }
@@ -36,7 +35,6 @@ interface ManageTagFilterToolbarProps {
 export function ManageTagFilterToolbar({
     filter,
     actions,
-    setFilter,
     counts,
     disabled = false,
 }: ManageTagFilterToolbarProps): JSX.Element {
@@ -116,15 +114,11 @@ export function ManageTagFilterToolbar({
                     <span className="text-muted-foreground">
                         {describeTagFilter(filter)}
                     </span>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
+                    <ClearFilterTagsButton
+                        filter={filter}
+                        onClear={actions.clearTags}
                         disabled={disabled}
-                        onClick={() => setFilter(emptyTagFilter())}
-                    >
-                        Clear
-                    </Button>
+                    />
                 </div>
             ) : null}
         </>

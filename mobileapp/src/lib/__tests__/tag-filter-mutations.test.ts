@@ -12,6 +12,7 @@ import {
     setTagFilterModeOnFilter,
     setTagFilterScope,
     setTypeModeOnFilter,
+    tagFilterActions,
 } from "@/lib/tag-filter-mutations";
 import {
     createEmptyTagFilterRoot,
@@ -289,5 +290,30 @@ describe("tag-filter-mutations", () => {
         const filter = setTypeModeOnFilter(emptyTagFilter(), "place", "include");
         expect(renameTagInTree(filter.root, "a", "z")).toEqual(filter.root);
         expect(removeTagFromTree(filter.root, "a")).toEqual(filter.root);
+    });
+
+    it("clearTags drops tags, kits and types but keeps the scopes", () => {
+        const scopes = {
+            tagScope: "tagged",
+            favoritesScope: "favorites",
+            mediaScope: "video",
+            croppedScope: "cropped",
+            rotatedScope: "not-rotated",
+        } as const;
+        let filter: TagFilterSelection = { ...emptyTagFilter(), ...scopes };
+        const actions = tagFilterActions((update) => {
+            filter = update(filter);
+        }, presenceOff);
+        actions.setTagFilterMode("junk", "include");
+        actions.setKitMode(
+            { presetId: "kit", name: "Kit", tags: ["junk"] },
+            "exclude",
+        );
+        actions.setTypeMode("place", "exclude");
+        expect(filter.root.children).toHaveLength(3);
+
+        actions.clearTags();
+        expect(filter.root.children).toEqual([]);
+        expect(filter).toMatchObject(scopes);
     });
 });

@@ -4,6 +4,7 @@ import {
     useState,
     type JSX,
 } from "react";
+import { ClearFilterTagsButton } from "@/components/ClearFilterTagsButton";
 import { TagClausePicker } from "@/components/TagClausePicker";
 import { TagPickerSheet } from "@/components/TagPickerSheet";
 import { GalleryToolsMenu } from "@/components/GalleryToolsMenu";
@@ -221,14 +222,10 @@ export function TagFilterBar({
                                     </Button>
                                 </>
                             ) : null}
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={actions.clearFilters}
-                            >
-                                Clear
-                            </Button>
+                            <ClearFilterTagsButton
+                                filter={filter}
+                                onClear={actions.clearTags}
+                            />
                         </div>
                     </div>
                 ) : null}
