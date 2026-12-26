@@ -209,9 +209,43 @@ Reserved test: `dual T1max +2` +0.68pp hard AUC (CI +0.29 to +1.04), first-scree
 
 **Similar** (`src/lib/similarity-clip.ts`). A pair's distance is divided by how far each photo usually is from its neighbours ranked 2 to 21. That finds 72% of edited copies instead of 55% at the same number of flagged pairs. Only 5 or 10 neighbours break on bursts.
 
-**Dead ends:** SigLIP 2 instead of MobileCLIP2 (+0.5, noise); whitening or another order for the relative sort; tags of photos taken on the same day; dHash or the crop matcher as a second check for Similar; one detector per kit.
+**Dead ends:** whitening or another order for the relative sort; tags of photos taken on the same day; dHash or the crop matcher as a second check for Similar; one detector per kit.
 
-**Open:** embedding the whole photo instead of its centre crop was worth about 1 point, but needs a full re-scan and a retrained rotation probe.
+### After pass 7: what could still help (measured 2026-12-26, nothing shipped)
+
+Same data, splits and jobs as pass 7. Numbers are points gained over the shipped detectors.
+
+**Steadier learner: recommended next, no re-scan.** `w = S^-1 (average with the tag - average without it)`, where S is the covariance of the learning photos plus 0.3 x its mean variance on the diagonal. Scale w per tag until its log-odds spread as much as the shipped detector's, then average the two. Tag names and offsets stay as shipped.
+
+| library (tagged photos learned from) | sort by one tag | right kit first | sort by a kit | wrong tags first |
+| --- | --- | --- | --- | --- |
+| COCO, 24 tags (2,400) | +3.2 | +1.6 | +2.4 | +7.9 |
+| COCO, 60 tags (2,800) | +1.9 | +0.4 | +0.9 | +6.3 |
+| MIRFLICKR (5,900) | +1.2 | +0.8 | +0.5 | +5.5 |
+| MIRFLICKR (14,700) | +0.9 | +0.5 | +0.2 | +1.5 |
+| the same four with 15% of the tags missing | +4.0, +2.1, +1.6, +1.3 | +2.7, +1.3, +2.0, +1.2 | | |
+| COCO 24, COCO 60, MIRFLICKR with 600 photos | +1.3, +0.6, +1.3 | +1.0, -0.5, +2.1 | | |
+
+Never use the class averages on their own scale: with 60 tags the right kit came first for 71% instead of 89%, and with 600 photos for 42% instead of 88%.
+
+**Re-scan options:**
+
+| option | sort by one tag | right kit first |
+| --- | --- | --- |
+| whole photo instead of its centre crop | +0.6 to +1.1 | -0.4 to +0.7 |
+| five views averaged | +0.9 to +1.8 | -0.2 to +1.3 |
+| SigLIP 2 B/16-256 next to our vectors (centre and whole photo averaged) | +1.3 to +2.5 | +1.1 to +2.2 |
+| SigLIP 2 So400m-384, 12 x the size, too big for a phone (2,500 photos per set, +-1) | COCO +3.7 to +4.2, MIRFLICKR +0.2 | COCO +0.7 to +1.7, MIRFLICKR +0.1 |
+
+A re-scan also needs a retrained rotation probe.
+
+**No gain:**
+- Extra weight on photos the user turned down for a tag, instead of counting them like any photo without it: -0.1 to -5.3 when sorting by one tag (0 to +0.7 for a tag on 8 photos).
+- Leaving likely missing tags out of learning: up to +8 for the right kit when 30% of the tags are missing, but about -1 when none are, and little or nothing on top of the class averages.
+- Ente's own MobileCLIP-S2 vectors next to ours: +0.1 to +0.5.
+- Votes of the nearest photos, a kernel, a small neural network: below the class averages.
+
+**Not testable on these sets:** capture time (same-day tags gave +1.2 for the right kit on 460 photos, within noise, but these are single photos by 8,000 people) and Ente's face index for tags that are people.
 
 ## Kit presence: the "kit likeness" list (shipped, `0.3.122`)
 
